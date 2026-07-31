@@ -1,0 +1,20 @@
+[project]
+name = "kindle-scraper"
+version = "0.1.0"
+description = "Convert Kindle KFX files to EPUB format using kfxlib"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+       "pycryptodome",    # For AES crypto (used by dedrm module)
+       "pypdf",           # For PDF processing in calibre modules
+]
+
+[project.scripts]
+kindle-scraper = "kindless_helper:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src", "."]
