@@ -5,8 +5,8 @@ description = "Convert Kindle KFX files to EPUB format using kfxlib"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-        "pycryptodome",     # For AES crypto (used by dedrm module)
-        "pypdf",            # For PDF processing in calibre modules
+        "pycryptodome",   # For AES crypto (used by dedrm module)
+        "pypdf",          # For PDF processing in calibre modules
 ]
 
 [project.scripts]
