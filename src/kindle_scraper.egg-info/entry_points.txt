@@ -1,2 +1,0 @@
-[console_scripts]
-kindle-scraper = kindless_helper:main
