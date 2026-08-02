@@ -1,0 +1,13 @@
+appId: com.kindlescraper.app
+productName: Kindle Scraper
+directories:
+  output: release
+files:
+  - dist/**/*
+  - package.json
+extraResources:
+  - from: "../dist/kindle-scraper"
+    to: "kindle-scraper-bin/kindle-scraper"
+mac:
+  category: public.app-category.utilities
+  target: dmg

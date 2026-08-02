@@ -2,7 +2,7 @@
 
 from io import BytesIO
 
-from dedrm.ion import BinaryIonParser, DrmIon, TID_LIST, TID_SYMBOL, addprottable
+from .ion import BinaryIonParser, DrmIon, TID_LIST, TID_SYMBOL, addprottable
 
 
 DRMION_SIGNATURE = b"\xeaDRMION\xee"

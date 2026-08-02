@@ -1,0 +1,169 @@
+import { app } from "electron";
+import * as fs from "fs";
+import * as path from "path";
+
+export interface LibraryBook {
+  id: string;
+  asin: string | null;
+  title: string;
+  authors: string[];
+  coverPath: string; // relative to the library dir
+  epubPath: string; // relative to the library dir
+  sourcePath: string;
+  importedAt: string;
+}
+
+export interface BookHighlight {
+  id: string;
+  cfiRange: string;
+  text: string;
+  note: string;
+  createdAt: string;
+  color: string;
+  style: "highlight" | "underline";
+  sourceKey?: string; // present only for highlights created by Clippings.txt import
+}
+
+interface LibraryIndex {
+  version: 1;
+  books: LibraryBook[];
+}
+
+function libraryDir(): string {
+  return path.join(app.getPath("userData"), "library");
+}
+function indexPath(): string {
+  return path.join(libraryDir(), "index.json");
+}
+function annotationsDir(): string {
+  return path.join(libraryDir(), "annotations");
+}
+function annotationsPath(id: string): string {
+  return path.join(annotationsDir(), `${id}.json`);
+}
+function progressDir(): string {
+  return path.join(libraryDir(), "progress");
+}
+function progressPath(id: string): string {
+  return path.join(progressDir(), `${id}.json`);
+}
+// Append-only record of every Clippings.txt sourceKey ever imported for a book,
+// independent of the live highlights list — this is the actual dedup gate,
+// since a highlight the user manually deleted must stay deleted on re-import
+// even though it's no longer present in annotations/<id>.json.
+function importedClippingsPath(id: string): string {
+  return path.join(annotationsDir(), `${id}.imported.json`);
+}
+
+function ensureDirs(): void {
+  fs.mkdirSync(path.join(libraryDir(), "epub"), { recursive: true });
+  fs.mkdirSync(path.join(libraryDir(), "covers"), { recursive: true });
+  fs.mkdirSync(annotationsDir(), { recursive: true });
+  fs.mkdirSync(progressDir(), { recursive: true });
+}
+
+export function getBookHighlights(id: string): BookHighlight[] {
+  ensureDirs();
+  if (!fs.existsSync(annotationsPath(id))) return [];
+  try {
+    return JSON.parse(fs.readFileSync(annotationsPath(id), "utf-8"));
+  } catch {
+    return [];
+  }
+}
+
+export function saveBookHighlights(id: string, highlights: BookHighlight[]): void {
+  ensureDirs();
+  fs.writeFileSync(annotationsPath(id), JSON.stringify(highlights, null, 2));
+}
+
+export function getImportedClippingKeys(id: string): Set<string> {
+  ensureDirs();
+  if (!fs.existsSync(importedClippingsPath(id))) return new Set();
+  try {
+    return new Set(JSON.parse(fs.readFileSync(importedClippingsPath(id), "utf-8")));
+  } catch {
+    return new Set();
+  }
+}
+
+export function addImportedClippingKeys(id: string, keys: string[]): void {
+  ensureDirs();
+  const existing = getImportedClippingKeys(id);
+  for (const key of keys) existing.add(key);
+  fs.writeFileSync(importedClippingsPath(id), JSON.stringify([...existing], null, 2));
+}
+
+export function getReadingPosition(id: string): string | null {
+  ensureDirs();
+  if (!fs.existsSync(progressPath(id))) return null;
+  try {
+    return JSON.parse(fs.readFileSync(progressPath(id), "utf-8")).cfi ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveReadingPosition(id: string, cfi: string): void {
+  ensureDirs();
+  fs.writeFileSync(progressPath(id), JSON.stringify({ cfi, updatedAt: new Date().toISOString() }, null, 2));
+}
+
+function readIndex(): LibraryIndex {
+  ensureDirs();
+  if (!fs.existsSync(indexPath())) return { version: 1, books: [] };
+  try {
+    return JSON.parse(fs.readFileSync(indexPath(), "utf-8"));
+  } catch {
+    return { version: 1, books: [] };
+  }
+}
+
+function writeIndex(index: LibraryIndex): void {
+  ensureDirs();
+  fs.writeFileSync(indexPath(), JSON.stringify(index, null, 2));
+}
+
+function slugify(input: string): string {
+  return input
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 80);
+}
+
+export function bookId(asin: string | null, title: string, sourcePath: string): string {
+  return asin || slugify(`${title || "untitled"}-${path.basename(sourcePath)}`);
+}
+
+export function listLibraryBooks(): LibraryBook[] {
+  return readIndex().books;
+}
+
+export function getLibraryBook(id: string): LibraryBook | undefined {
+  return readIndex().books.find((b) => b.id === id);
+}
+
+export function absolutePath(relPath: string): string {
+  return path.join(libraryDir(), relPath);
+}
+
+export function upsertLibraryBook(book: LibraryBook): void {
+  const index = readIndex();
+  const existing = index.books.findIndex((b) => b.id === book.id);
+  if (existing >= 0) index.books[existing] = book;
+  else index.books.push(book);
+  writeIndex(index);
+}
+
+export function reserveImportPaths(id: string) {
+  ensureDirs();
+  const epubRelPath = path.join("epub", `${id}.epub`);
+  const coverRelPath = path.join("covers", `${id}.jpg`);
+  return {
+    epubAbsPath: absolutePath(epubRelPath),
+    epubRelPath,
+    coverAbsPath: absolutePath(coverRelPath),
+    coverRelPath,
+  };
+}

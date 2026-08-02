@@ -1,0 +1,22 @@
+{
+  "name": "kindle-scraper-app",
+  "version": "1.0.0",
+  "description": "Desktop app for importing and reading Kindle KFX books",
+  "private": true,
+  "main": "dist/main/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json && mkdir -p dist/renderer/vendor && cp src/renderer/*.html dist/renderer/ && cp node_modules/jszip/dist/jszip.min.js node_modules/epubjs/dist/epub.min.js dist/renderer/vendor/",
+    "watch": "tsc -p tsconfig.json --watch",
+    "start": "npm run build && electron .",
+    "dist": "npm run build && electron-builder"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "electron": "^32.0.0",
+    "electron-builder": "^25.0.0",
+    "typescript": "^5.5.0"
+  },
+  "dependencies": {
+    "epubjs": "^0.3.93"
+  }
+}

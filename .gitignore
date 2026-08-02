@@ -40,3 +40,8 @@ Thumbs.db
 # Project specific
 drm_keys.json
 *.kfx-zip
+
+# Electron app
+electron/node_modules/
+electron/dist/
+electron/release/

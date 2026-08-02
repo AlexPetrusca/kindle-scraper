@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Kindle Scraper</title>
+<style>
+  :root {
+    --bg: #121214;
+    --chrome-bg: #1c1c1f;
+    --chrome-border: #2e2e33;
+    --text: #e8e8ea;
+    --text-dim: #8b8b91;
+    --accent: #5b8def;
+    --accent-dim: #33507e;
+    --danger: #e5484d;
+  }
+  * { box-sizing: border-box; }
+  html, body { overflow-x: hidden; max-width: 100%; }
+  body { font-family: -apple-system, "SF Pro Text", sans-serif; margin: 0; background: var(--bg); color: var(--text); }
+  header {
+    display: flex; align-items: center; gap: 16px; flex-wrap: wrap; row-gap: 8px;
+    padding: 14px 20px; background: var(--chrome-bg); border-bottom: 1px solid var(--chrome-border);
+    position: sticky; top: 0; z-index: 1;
+  }
+  h2 { margin: 0; font-size: 16px; font-weight: 700; letter-spacing: 0.2px; display: flex; align-items: center; gap: 8px; }
+  h2::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+  nav { display: flex; gap: 2px; background: #101012; border: 1px solid var(--chrome-border); border-radius: 8px; padding: 2px; }
+  nav button {
+    border: none; background: transparent; color: var(--text-dim);
+    padding: 5px 12px; border-radius: 6px; font-size: 13px; cursor: pointer;
+  }
+  nav button.active { background: var(--accent); color: #fff; }
+  #status {
+    flex: 1 1 auto; min-width: 80px; color: var(--text-dim); font-size: 13px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  button {
+    background: #26262a; color: var(--text); border: 1px solid var(--chrome-border);
+    border-radius: 7px; padding: 7px 14px; cursor: pointer; font-size: 13px;
+  }
+  button:hover:not(:disabled) { background: #303035; }
+  button:disabled { opacity: 0.5; cursor: default; }
+
+  #search {
+    width: 220px; background: #101012; color: var(--text); border: 1px solid var(--chrome-border);
+    border-radius: 7px; padding: 7px 12px; font-size: 13px;
+  }
+  #search:focus { outline: none; border-color: var(--accent); }
+  #search::placeholder { color: var(--text-dim); }
+
+  #kindle-view, #library-view { padding: 20px; }
+  #book-list, #library-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 22px 18px; }
+
+  .book-card { position: relative; display: flex; flex-direction: column; }
+  .cover {
+    width: 100%; aspect-ratio: 2 / 3; object-fit: cover; display: block;
+    border-radius: 6px; background: #232327;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+  }
+  .book-card:hover .cover { transform: translateY(-2px); box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45); }
+  .cover.loading { background: linear-gradient(100deg, #232327 30%, #2c2c31 50%, #232327 70%); background-size: 200% 100%; animation: shimmer 1.4s infinite; }
+  @keyframes shimmer { from { background-position: 150% 0; } to { background-position: -50% 0; } }
+
+  .title {
+    font-size: 13px; margin-top: 9px; font-weight: 600; line-height: 1.3;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .author {
+    font-size: 12px; color: var(--text-dim); margin-top: 3px; margin-bottom: 9px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .badge.drm {
+    position: absolute; top: 6px; right: 6px; background: var(--danger); color: #fff;
+    font-size: 9px; font-weight: 700; letter-spacing: 0.3px; padding: 3px 6px; border-radius: 4px;
+  }
+  .import-btn, .read-btn { margin-top: auto; width: 100%; font-weight: 500; }
+  .import-btn:not(:disabled) { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .import-btn:not(:disabled):hover { background: #6f9bf2; }
+  .read-btn:hover { border-color: var(--accent); color: #fff; }
+  .empty { color: var(--text-dim); padding: 20px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h2>Kindle Scraper</h2>
+  <nav>
+    <button id="tab-kindle" class="tab active">Kindle</button>
+    <button id="tab-library" class="tab">My Library</button>
+  </nav>
+  <div id="status"></div>
+  <button id="rescan">Rescan</button>
+  <button id="import-clippings" style="display:none">Import Highlights &amp; Notes</button>
+  <input id="search" type="search" placeholder="Search title or author...">
+</header>
+<div id="kindle-view"><div id="book-list"></div></div>
+<div id="library-view" style="display:none"><div id="library-list"></div></div>
+<script src="vendor/jszip.min.js"></script>
+<script src="vendor/epub.min.js"></script>
+<script src="util.js"></script>
+<script src="clippingsResolve.js"></script>
+<script src="main.js"></script>
+</body>
+</html>

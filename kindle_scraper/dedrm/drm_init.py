@@ -19,7 +19,7 @@ import time
 
 from io import BytesIO
 
-from dedrm import drmion, native_extractor
+from . import drmion, native_extractor
 
 # Shared metadata key prefix — keys starting with this are the shared
 # device metadata key, not per-book voucher keys.
