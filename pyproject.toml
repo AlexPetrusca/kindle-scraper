@@ -7,6 +7,7 @@ requires-python = ">=3.10"
 dependencies = [
           "pycryptodome",     # For AES crypto (used by dedrm module)
           "pypdf",            # For PDF processing in calibre modules
+          "mobi",             # For AZW3/MOBI to EPUB conversion (wraps KindleUnpack)
 ]
 
 [project.scripts]

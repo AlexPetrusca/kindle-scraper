@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Kindle Scraper - Convert Kindle KFX files to EPUB."""
+"""Kindle Scraper - Convert Kindle KFX and AZW3 files to EPUB."""
 
 import argparse
 import sys
@@ -11,10 +11,11 @@ from urllib.parse import urlparse, parse_qs
 
 COVER_CONTENT_TYPES = {"jpeg": "image/jpeg", "png": "image/png", "gif": "image/gif"}
 
-# kfxlib was ported from a single-threaded Calibre plugin and wasn't written
-# for concurrent use, so actual parsing/conversion is serialized through this
-# lock. Everything else (cache lookups, JSON responses) can run concurrently.
-_kfx_lock = threading.Lock()
+# kfxlib and KindleUnpack (the `mobi` package) were both ported from
+# single-threaded Calibre plugins and rely on shared/global state, so actual
+# parsing/conversion is serialized through this lock. Everything else (cache
+# lookups, JSON responses) can run concurrently.
+_conversion_lock = threading.Lock()
 
 # Cover bytes extracted during /scan, keyed by kfx path, so /cover can skip
 # re-parsing the same file a second time right after scan already read it.
@@ -26,7 +27,7 @@ def convert_kfx_to_epub(input_path: str, output_path: str) -> bool:
     from kindle_scraper.kfxlib import YJ_Book
 
     try:
-        with _kfx_lock:
+        with _conversion_lock:
             book = YJ_Book(input_path)
             epub_data = book.convert_to_epub(epub2_desired=False)
 
@@ -37,6 +38,88 @@ def convert_kfx_to_epub(input_path: str, output_path: str) -> bool:
     except Exception as e:
         print(f"Conversion failed: {e}", file=sys.stderr)
         raise
+
+
+def convert_azw3_to_epub(input_path: str, output_path: str) -> bool:
+    """Convert an AZW3/MOBI file to EPUB using the `mobi` package (KindleUnpack)."""
+    import shutil
+    import mobi
+
+    try:
+        with _conversion_lock:
+            tempdir, epub_path = mobi.extract(input_path)
+        try:
+            os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
+            shutil.copyfile(epub_path, output_path)
+            return True
+        finally:
+            shutil.rmtree(tempdir, ignore_errors=True)
+    except Exception as e:
+        print(f"Conversion failed: {e}", file=sys.stderr)
+        raise
+
+
+def _azw3_metadata(path: str) -> dict:
+    """Cheap header-only parse for an AZW3/MOBI file — mirrors YJ_Book.get_metadata()
+    without running the full KindleUnpack conversion."""
+    from mobi.mobi_sectioner import Sectionizer
+    from mobi.mobi_header import MobiHeader
+
+    with _conversion_lock:
+        mh = MobiHeader(Sectionizer(path), 0)
+    meta = mh.getMetaData()
+    return {
+        "asin": meta.get("ASIN", [None])[0],
+        "title": meta.get("Title", meta.get("Updated_Title", [None]))[0],
+        "authors": meta.get("Creator", []),
+        "publisher": meta.get("Publisher", [None])[0],
+        "language": meta.get("Language", [None])[0],
+        "has_drm": mh.isEncrypted(),
+    }
+
+
+def _read_epub_cover(epub_path: str):
+    """Return (format, raw_bytes) for an EPUB's cover image, or None."""
+    import re
+    import zipfile
+
+    with zipfile.ZipFile(epub_path) as z:
+        container = z.read("META-INF/container.xml").decode("utf-8")
+        opf_path = re.search(r'full-path="([^"]+)"', container).group(1)
+        opf = z.read(opf_path).decode("utf-8")
+        opf_dir = os.path.dirname(opf_path)
+
+        href = None
+        m = re.search(r'<item[^>]+properties="[^"]*cover-image[^"]*"[^>]+href="([^"]+)"', opf)
+        if m:
+            href = m.group(1)
+        else:
+            m = re.search(r'<meta[^>]+name="cover"[^>]+content="([^"]+)"', opf)
+            if m:
+                m2 = re.search(r'<item[^>]+id="%s"[^>]+href="([^"]+)"' % re.escape(m.group(1)), opf)
+                if m2:
+                    href = m2.group(1)
+        if not href:
+            return None
+
+        image_path = os.path.normpath(os.path.join(opf_dir, href)).replace("\\", "/")
+        ext = os.path.splitext(href)[1].lower().lstrip(".")
+        return {"jpg": "jpeg"}.get(ext, ext), z.read(image_path)
+
+
+def get_azw3_cover_bytes(input_path: str):
+    """Return (format, raw_bytes) for an AZW3 file's cover, or None. Runs a full
+    KindleUnpack extraction since (unlike kfx) cover bytes aren't reachable from
+    the cheap header-only metadata parse used during scanning."""
+    import shutil
+    import mobi
+
+    with _conversion_lock:
+        tempdir, epub_path = mobi.extract(input_path)
+    try:
+        return _read_epub_cover(epub_path)
+    finally:
+        shutil.rmtree(tempdir, ignore_errors=True)
 
 
 def iter_kindle_books(root: str):
@@ -55,35 +138,46 @@ def iter_kindle_books(root: str):
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if not d.endswith(".sdr")]
         for filename in filenames:
-            if not filename.lower().endswith(".kfx"):
+            lower = filename.lower()
+            is_kfx = lower.endswith(".kfx")
+            is_azw3 = lower.endswith(".azw3")
+            if not (is_kfx or is_azw3):
                 continue
             path = os.path.join(dirpath, filename)
             try:
-                with _kfx_lock:
-                    metadata = YJ_Book(path).get_metadata()
-                _cover_cache[path] = metadata.cover_image_data
-                yield "book", {
-                    "asin": metadata.asin,
-                    "title": metadata.title,
-                    "authors": metadata.authors,
-                    "publisher": metadata.publisher,
-                    "language": metadata.language,
-                    "path": path,
-                    "has_drm": _find_voucher_for_kfx(path) is not None,
-                }
+                if is_kfx:
+                    with _conversion_lock:
+                        metadata = YJ_Book(path).get_metadata()
+                    _cover_cache[path] = metadata.cover_image_data
+                    yield "book", {
+                        "asin": metadata.asin,
+                        "title": metadata.title,
+                        "authors": metadata.authors,
+                        "publisher": metadata.publisher,
+                        "language": metadata.language,
+                        "path": path,
+                        "has_drm": _find_voucher_for_kfx(path) is not None,
+                    }
+                else:
+                    book = _azw3_metadata(path)
+                    book["path"] = path
+                    yield "book", book
             except Exception as e:
                 yield "error", {"path": path, "message": str(e)}
 
 
 def get_cover_bytes(input_path: str):
-    """Return (format, raw_bytes) for a KFX file's cover, or None if it has no cover."""
+    """Return (format, raw_bytes) for a book's cover, or None if it has no cover."""
     if input_path in _cover_cache:
         return _cover_cache[input_path]
 
-    from kindle_scraper.kfxlib import YJ_Book
+    if input_path.lower().endswith(".azw3"):
+        cover = get_azw3_cover_bytes(input_path)
+    else:
+        from kindle_scraper.kfxlib import YJ_Book
 
-    with _kfx_lock:
-        cover = YJ_Book(input_path).get_metadata().cover_image_data
+        with _conversion_lock:
+            cover = YJ_Book(input_path).get_metadata().cover_image_data
     _cover_cache[input_path] = cover
     return cover
 
@@ -169,7 +263,10 @@ class KindleHandler(BaseHTTPRequestHandler):
                 return
 
             try:
-                convert_kfx_to_epub(input_path, output_path)
+                if input_path.lower().endswith(".azw3"):
+                    convert_azw3_to_epub(input_path, output_path)
+                else:
+                    convert_kfx_to_epub(input_path, output_path)
                 self._send_json({"success": True})
             except Exception as e:
                 self._send_json({"success": False, "error": str(e)}, 500)
@@ -204,8 +301,8 @@ def main():
     p_serve.add_argument("--port", type=int, default=8080)
 
     # Convert subcommand (CLI mode)
-    p_convert = subparsers.add_parser("convert", help="Convert a KFX file to EPUB")
-    p_convert.add_argument("--input", required=True, help="Input KFX file path")
+    p_convert = subparsers.add_parser("convert", help="Convert a KFX or AZW3 file to EPUB")
+    p_convert.add_argument("--input", required=True, help="Input KFX or AZW3 file path")
     p_convert.add_argument("--output", required=True, help="Output EPUB file path")
 
     args = parser.parse_args()
@@ -214,8 +311,8 @@ def main():
         port = getattr(args, 'port', 8080) or 8080
 
         # Threaded so slow requests (e.g. a /convert) don't block concurrent
-        # /cover requests behind them; actual kfxlib work is still serialized
-        # via _kfx_lock since the library itself isn't thread-safe.
+        # /cover requests behind them; actual conversion work is still
+        # serialized via _conversion_lock since neither library is thread-safe.
         server = ThreadingHTTPServer(('127.0.0.1', port), KindleHandler)
         server.daemon_threads = True
         server.allow_reuse_address = True
@@ -227,7 +324,8 @@ def main():
             server.shutdown()
 
     elif args.command == "convert":
-        success = convert_kfx_to_epub(args.input, args.output)
+        convert = convert_azw3_to_epub if args.input.lower().endswith(".azw3") else convert_kfx_to_epub
+        success = convert(args.input, args.output)
         if success:
             print(f"✓ Converted {args.input} -> {args.output}")
         else:
