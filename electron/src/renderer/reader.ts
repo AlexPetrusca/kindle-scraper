@@ -148,6 +148,12 @@
         item.appendChild(quote);
 
         if (h.note) {
+          const badge = document.createElement("span");
+          badge.className = "highlight-note-badge";
+          badge.textContent = "✎";
+          badge.title = "Has a note";
+          item.appendChild(badge);
+
           const note = document.createElement("div");
           note.className = "highlight-note";
           note.textContent = h.note;
@@ -199,18 +205,33 @@
         noteTextarea.focus();
       };
 
+      // Highlights/underlines with a note get a solid outline (rendered
+      // around each line of a multi-line mark, since the stroke is set on
+      // the shared <g> and inherited by every <rect> in it) so you can spot
+      // which ones have notes at a glance, without opening each one.
+      const hasNote = !!h.note;
+
       if (h.style === "underline") {
         rendition.annotations.underline(h.cfiRange, {}, onClick, "epub-underline", {
           stroke: h.color,
           "stroke-opacity": "0.9",
+          "stroke-width": hasNote ? "3" : "1.5",
         });
       } else {
         rendition.annotations.highlight(h.cfiRange, {}, onClick, "epub-highlight", {
           fill: h.color,
           "fill-opacity": "0.35",
           "mix-blend-mode": "multiply",
+          ...(hasNote ? { stroke: h.color, "stroke-width": "1.5", "stroke-opacity": "0.9" } : {}),
         });
       }
+    }
+
+    // epub.js has no "update annotation" API — redraw by removing then
+    // re-adding, so the note indicator (see above) reflects the change.
+    function refreshHighlightAnnotation(h: BookHighlight): void {
+      rendition.annotations.remove(h.cfiRange, h.style);
+      addHighlightAnnotation(h);
     }
 
     function createHighlight(style: "highlight" | "underline", color: string): void {
@@ -270,6 +291,7 @@
       const h = highlights.find((x) => x.id === activeHighlightId);
       if (h) {
         h.note = noteTextarea.value;
+        refreshHighlightAnnotation(h);
         persistHighlights();
         renderHighlightsList();
       }

@@ -14,9 +14,17 @@
   let activeTab: "kindle" | "library" = "kindle";
   let kindleBooks: ScannedBook[] = [];
   let libraryBooks: LibraryBook[] = [];
+  let hasClippingsFile = false;
 
   function setStatus(text: string): void {
     statusEl.textContent = text;
+  }
+
+  // Only shown on the Library tab (that's where imported books live, so
+  // that's where "apply Kindle highlights to them" belongs), and only when
+  // a connected Kindle actually has a My Clippings.txt to import from.
+  function updateImportClippingsVisibility(): void {
+    importClippingsButton.style.display = activeTab === "library" && hasClippingsFile ? "" : "none";
   }
 
   function showTab(tab: "kindle" | "library"): void {
@@ -27,6 +35,7 @@
     tabKindle.classList.toggle("active", isKindle);
     tabLibrary.classList.toggle("active", !isKindle);
     rescanButton.style.display = isKindle ? "" : "none";
+    updateImportClippingsVisibility();
     if (isKindle) applySearch();
     else renderLibrary();
   }
@@ -159,17 +168,20 @@
 
     const { volume, error } = await window.kindle.detectVolume();
     if (error) {
-      importClippingsButton.style.display = "none";
+      hasClippingsFile = false;
+      updateImportClippingsVisibility();
       setStatus(`Auto-detect unavailable: ${error}`);
       return;
     }
     if (!volume) {
-      importClippingsButton.style.display = "none";
+      hasClippingsFile = false;
+      updateImportClippingsVisibility();
       setStatus("No Kindle found. Connect one over USB and click Rescan.");
       return;
     }
 
-    importClippingsButton.style.display = volume.hasClippingsFile ? "" : "none";
+    hasClippingsFile = volume.hasClippingsFile;
+    updateImportClippingsVisibility();
     setStatus(`Found Kindle at ${volume.volumePath}. Scanning books...`);
     let count = 0;
     window.kindle.scanBooksStreaming(volume.documentsPath, {
