@@ -34,6 +34,16 @@ interface ScannedBook {
 // new scan's and get double-rendered in the same window.
 const activeScans = new Map<number, AbortController>();
 
+// Lives in the main process, so it survives the renderer reloading (e.g.
+// navigating back to index.html from the reader) — that reload re-runs the
+// whole script and would otherwise trigger a full Kindle re-scan every time.
+// Cleared on an explicit Rescan or a volume change (see invalidateScanCache).
+let scanCache: { root: string; books: ScannedBook[] } | null = null;
+
+export function invalidateScanCache(): void {
+  scanCache = null;
+}
+
 // Location + timestamp is effectively unique per user action (Kindle's
 // "Added on" strings carry second-level precision), so no hashing needed.
 function clippingSourceKey(bookIdValue: string, locationStart: number, addedOn: string): string {
@@ -49,24 +59,36 @@ export function registerIpcHandlers(): void {
     }
   });
 
-  ipcMain.on("kindle:scan-start", async (event, root: string) => {
+  ipcMain.on("kindle:scan-start", async (event, root: string, force?: boolean) => {
+    if (!force && scanCache && scanCache.root === root) {
+      for (const book of scanCache.books) event.sender.send("kindle:scan-book", book);
+      event.sender.send("kindle:scan-done");
+      return;
+    }
+
     activeScans.get(event.sender.id)?.abort();
     const controller = new AbortController();
     activeScans.set(event.sender.id, controller);
 
+    const books: ScannedBook[] = [];
     try {
       await pythonRequestStream(
         "/scan",
         { root },
         (msg) => {
-          if (msg.type === "book") event.sender.send("kindle:scan-book", msg.book);
-          else if (msg.type === "fatal") event.sender.send("kindle:scan-failed", msg.error);
+          if (msg.type === "book") {
+            books.push(msg.book);
+            event.sender.send("kindle:scan-book", msg.book);
+          } else if (msg.type === "fatal") event.sender.send("kindle:scan-failed", msg.error);
           // per-file "error" entries are skipped in the UI; a broken book
           // just doesn't appear in the list rather than blocking the scan.
         },
         controller.signal
       );
-      if (!controller.signal.aborted) event.sender.send("kindle:scan-done");
+      if (!controller.signal.aborted) {
+        scanCache = { root, books };
+        event.sender.send("kindle:scan-done");
+      }
     } catch (e) {
       if (!controller.signal.aborted) event.sender.send("kindle:scan-failed", (e as Error).message);
     } finally {

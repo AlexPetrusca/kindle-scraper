@@ -2,7 +2,7 @@ import { app, BrowserWindow, webContents } from "electron";
 import * as path from "path";
 import { spawn, ChildProcess } from "child_process";
 import { startPythonServer, stopPythonServer } from "./pythonServer";
-import { registerIpcHandlers } from "./ipc";
+import { registerIpcHandlers, invalidateScanCache } from "./ipc";
 import { watchForVolumeChanges } from "./kindleDetect";
 
 let mainWindow: BrowserWindow | null = null;
@@ -57,6 +57,7 @@ app.whenReady().then(async () => {
   if (!app.isPackaged) startTypescriptWatcher();
 
   stopWatching = watchForVolumeChanges(() => {
+    invalidateScanCache();
     for (const wc of webContents.getAllWebContents()) {
       wc.send("kindle:volumes-changed");
     }

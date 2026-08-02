@@ -4,7 +4,8 @@ contextBridge.exposeInMainWorld("kindle", {
   detectVolume: () => ipcRenderer.invoke("kindle:detect"),
   scanBooksStreaming: (
     root: string,
-    callbacks: { onBook: (book: unknown) => void; onDone: () => void; onError: (message: string) => void }
+    callbacks: { onBook: (book: unknown) => void; onDone: () => void; onError: (message: string) => void },
+    force?: boolean
   ) => {
     const onBook = (_event: unknown, book: unknown) => callbacks.onBook(book);
     const onDone = () => {
@@ -23,7 +24,7 @@ contextBridge.exposeInMainWorld("kindle", {
     ipcRenderer.on("kindle:scan-book", onBook);
     ipcRenderer.on("kindle:scan-done", onDone);
     ipcRenderer.on("kindle:scan-failed", onFailed);
-    ipcRenderer.send("kindle:scan-start", root);
+    ipcRenderer.send("kindle:scan-start", root, force);
   },
   getCover: (kfxPath: string) => ipcRenderer.invoke("kindle:cover", kfxPath),
   onVolumesChanged: (callback: () => void) => {

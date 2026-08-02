@@ -68,6 +68,10 @@
     imgEl.classList.remove("loading");
   }
 
+  function byTitle(a: { title?: string | null }, b: { title?: string | null }): number {
+    return (a.title ?? "").localeCompare(b.title ?? "", undefined, { sensitivity: "base" });
+  }
+
   function kindleMatchesQuery(book: ScannedBook, q: string): boolean {
     return (book.title ?? "").toLowerCase().includes(q) || book.authors.some((a) => a.toLowerCase().includes(q));
   }
@@ -133,15 +137,15 @@
       kindleListEl.innerHTML = "<p class='empty'>No books match your search.</p>";
       return;
     }
-    for (const book of books) kindleListEl.appendChild(buildKindleBookCard(book));
+    for (const book of [...books].sort(byTitle)) kindleListEl.appendChild(buildKindleBookCard(book));
   }
 
-  // Called as each book streams in during a scan — appends just the one new
-  // card instead of rebuilding the whole (possibly long) list, so already
-  // loaded covers aren't refetched.
-  function appendKindleCardIfMatches(book: ScannedBook): void {
-    const q = searchEl.value.trim().toLowerCase();
-    if (!q || kindleMatchesQuery(book, q)) kindleListEl.appendChild(buildKindleBookCard(book));
+  // Called as each book streams in during a scan. Re-renders the whole (filtered,
+  // sorted) list rather than just appending — covers are cache-keyed by path so
+  // this doesn't refetch anything already loaded, and scan itself (~100ms/book of
+  // real parsing) dwarfs the cost of rebuilding a ~100-book list.
+  function appendKindleCardIfMatches(): void {
+    applySearch();
   }
 
   function applySearch(): void {
@@ -160,7 +164,7 @@
   // so books never get double-counted/double-rendered.
   let scanGeneration = 0;
 
-  async function scanAndRender(): Promise<void> {
+  async function scanAndRender(force = false): Promise<void> {
     const myGeneration = ++scanGeneration;
     setStatus("Looking for a connected Kindle...");
     kindleListEl.innerHTML = "";
@@ -189,7 +193,7 @@
         if (myGeneration !== scanGeneration) return;
         count++;
         kindleBooks.push(book);
-        appendKindleCardIfMatches(book);
+        appendKindleCardIfMatches();
         setStatus(`${count} book(s) found on ${volume.volumePath}...`);
       },
       onDone: () => {
@@ -200,7 +204,7 @@
         if (myGeneration !== scanGeneration) return;
         setStatus(`Scan failed: ${message}`);
       },
-    });
+    }, force);
   }
 
   function renderLibraryList(books: LibraryBook[]): void {
@@ -213,7 +217,7 @@
       return;
     }
 
-    for (const book of books) {
+    for (const book of [...books].sort(byTitle)) {
       const card = document.createElement("div");
       card.className = "book-card";
 
@@ -315,11 +319,11 @@
 
   searchEl.addEventListener("input", applySearch);
 
-  rescanButton.addEventListener("click", scanAndRender);
+  rescanButton.addEventListener("click", () => scanAndRender(true));
   importClippingsButton.addEventListener("click", runClippingsImport);
   tabKindle.addEventListener("click", () => showTab("kindle"));
   tabLibrary.addEventListener("click", () => showTab("library"));
-  window.kindle.onVolumesChanged(scanAndRender);
+  window.kindle.onVolumesChanged(() => scanAndRender());
 
   window.kindle.listLibrary().then((books) => {
     importedIds = new Set(books.map((b) => b.asin ?? b.id));

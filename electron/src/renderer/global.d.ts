@@ -81,7 +81,8 @@ interface KindleApi {
   detectVolume: () => Promise<{ volume: KindleVolume | null; error?: string }>;
   scanBooksStreaming: (
     root: string,
-    callbacks: { onBook: (book: ScannedBook) => void; onDone: () => void; onError: (message: string) => void }
+    callbacks: { onBook: (book: ScannedBook) => void; onDone: () => void; onError: (message: string) => void },
+    force?: boolean
   ) => void;
   getCover: (kfxPath: string) => Promise<Uint8Array | null>;
   onVolumesChanged: (callback: () => void) => void;
