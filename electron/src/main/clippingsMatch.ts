@@ -16,6 +16,9 @@ const TITLE_AUTHOR_RE = /^(.*)\s\(([^()]+)\)$/;
 const MIN_SCORE = 0.6;
 const MIN_SCORE_NO_AUTHOR = 0.7;
 const MIN_MARGIN = 0.15;
+// How much of the *library book's own* title has to show up in the clipping's
+// title before its containment score is trusted as a candidate score at all.
+const TITLE_COVERAGE_MIN = 0.8;
 // Notes and their highlight are normally created moments apart, so they land
 // at or very near the same Kindle "Location" — a small window is enough and
 // avoids accidentally attaching a note to an unrelated highlight much later
@@ -52,6 +55,7 @@ function splitTitleAuthor(rawTitle: string): { title: string; author: string | n
 
 function bestBookMatch(rawTitle: string, books: LibraryBook[]): LibraryBook | null {
   const { title, author } = splitTitleAuthor(rawTitle);
+  const clippingTitleTokens = tokenSet(title);
   const clippingTokens = tokenSet(author ? `${title} ${author}` : title);
 
   let best: LibraryBook | null = null;
@@ -59,8 +63,24 @@ function bestBookMatch(rawTitle: string, books: LibraryBook[]): LibraryBook | nu
   let runnerUpScore = 0;
 
   for (const book of books) {
+    const bookTitleTokens = tokenSet(book.title);
     const bookTokens = tokenSet(`${book.title} ${book.authors.join(" ")}`);
-    const score = jaccard(clippingTokens, bookTokens);
+
+    // A messy Kindle-store or personal-doc raw title often wraps the real
+    // title in extra author/subtitle/filename noise (e.g. "Nietzsche - Thus
+    // spoke Zarathustra, a book for everyone and no one"), which drags a
+    // plain Jaccard score down even for the right book. Coverage — how much
+    // of the *library book's own* (usually shorter, cleaner) title shows up
+    // somewhere in the clipping's title — catches that without the
+    // false-positive risk of a symmetric overlap score, which gets fooled
+    // when the clipping's own title is itself short (e.g. "Dick, Philip K -
+    // Ubik" would otherwise trivially "cover" most of an unrelated "Selected
+    // Stories of Philip K. Dick" via the shared author name alone).
+    let titleHits = 0;
+    for (const t of bookTitleTokens) if (clippingTitleTokens.has(t)) titleHits++;
+    const coverage = bookTitleTokens.size > 0 ? titleHits / bookTitleTokens.size : 0;
+
+    const score = Math.max(jaccard(clippingTokens, bookTokens), coverage >= TITLE_COVERAGE_MIN ? coverage : 0);
     if (score > bestScore) {
       runnerUpScore = bestScore;
       bestScore = score;
