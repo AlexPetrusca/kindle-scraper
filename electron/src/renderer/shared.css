@@ -1,0 +1,245 @@
+/* ==========================================================================
+   Kindle Scraper — shared design system
+   Used by both index.html (Kindle scan / Library browser) and reader.html
+   (EPUB reader). Keeps tokens, typography, and common component styles
+   (buttons, inputs, panels, cards, empty states, scrollbars) in one place
+   instead of duplicated per-page <style> blocks.
+
+   Theme selection: apply `theme-dark` or `theme-light` on <body>. Both
+   pages already do this (reader toggles it live; index is dark-only today,
+   same palette as reader's dark theme, so the two pages read as one app).
+   ========================================================================== */
+
+:root {
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+  --font-serif: Georgia, "Iowan Old Style", "Palatino Linotype", Palatino, serif;
+
+  --radius-sm: 6px;
+  --radius-md: 9px;
+  --radius-lg: 14px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+
+  --ease: cubic-bezier(0.2, 0.6, 0.2, 1);
+}
+
+body.theme-dark {
+  --bg: #121214;
+  --bg-elevated: #17171a;
+  --chrome-bg: #1a1a1d;
+  --chrome-border: #2b2b30;
+  --text: #edecee;
+  --text-dim: #97969d;
+  --text-faint: #616166;
+
+  --btn-bg: #232327;
+  --btn-bg-hover: #2c2c31;
+  --btn-border: #34343a;
+  --input-bg: #0e0e10;
+
+  --accent: #5b8def;
+  --accent-hover: #75a2f5;
+  --accent-text: #ffffff;
+  --accent-soft: rgba(91, 141, 239, 0.14);
+  --accent-soft-border: rgba(91, 141, 239, 0.35);
+
+  --danger: #f2555c;
+  --danger-soft: rgba(242, 85, 92, 0.12);
+  --success: #34c980;
+
+  --shadow-card: 0 4px 16px rgba(0, 0, 0, 0.4);
+  --shadow-card-hover: 0 10px 26px rgba(0, 0, 0, 0.5);
+  --shadow-panel: 0 14px 34px rgba(0, 0, 0, 0.45);
+
+  --skeleton-a: #202024;
+  --skeleton-b: #29292e;
+
+  --scrollbar-thumb: #38383e;
+  --scrollbar-thumb-hover: #46464d;
+
+  color-scheme: dark;
+}
+
+body.theme-light {
+  --bg: #f4f2ec;
+  --bg-elevated: #fbfaf6;
+  --chrome-bg: #faf8f3;
+  --chrome-border: #e4dfd3;
+  --text: #2b2620;
+  --text-dim: #756f63;
+  --text-faint: #a29c8e;
+
+  --btn-bg: #efece3;
+  --btn-bg-hover: #e5e0d3;
+  --btn-border: #ddd6c6;
+  --input-bg: #ffffff;
+
+  --accent: #3f6fce;
+  --accent-hover: #3361ba;
+  --accent-text: #ffffff;
+  --accent-soft: rgba(63, 111, 206, 0.1);
+  --accent-soft-border: rgba(63, 111, 206, 0.3);
+
+  --danger: #d43a41;
+  --danger-soft: rgba(212, 58, 65, 0.1);
+  --success: #1f9d5e;
+
+  --shadow-card: 0 3px 10px rgba(60, 50, 30, 0.1);
+  --shadow-card-hover: 0 10px 22px rgba(60, 50, 30, 0.16);
+  --shadow-panel: 0 16px 34px rgba(60, 50, 30, 0.18);
+
+  --skeleton-a: #eae6d9;
+  --skeleton-b: #f1eee3;
+
+  --scrollbar-thumb: #d8d2c2;
+  --scrollbar-thumb-hover: #c9c2ae;
+
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  height: 100%;
+  margin: 0;
+  overflow-x: hidden;
+  max-width: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection { background: var(--accent-soft-border); }
+
+::-webkit-scrollbar { width: 11px; height: 11px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb);
+  border-radius: 8px;
+  border: 3px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover { background-color: var(--scrollbar-thumb-hover); }
+
+svg.icon { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+svg.icon.icon-lg { width: 20px; height: 20px; }
+svg.icon.icon-xl { width: 30px; height: 30px; stroke-width: 1.4; }
+
+/* -------------------------------------------------------------------------
+   Buttons
+   ------------------------------------------------------------------------- */
+button { font-family: inherit; }
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  background: var(--btn-bg); color: var(--text); border: 1px solid var(--btn-border);
+  border-radius: var(--radius-md); padding: 7px 13px; height: 32px;
+  font-size: 13px; font-weight: 500; cursor: pointer; white-space: nowrap;
+  transition: background 0.12s var(--ease), border-color 0.12s var(--ease), color 0.12s var(--ease), transform 0.08s var(--ease);
+}
+.btn:hover:not(:disabled) { background: var(--btn-bg-hover); }
+.btn:active:not(:disabled) { transform: scale(0.97); }
+.btn:disabled { opacity: 0.45; cursor: default; }
+
+.btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.btn-primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+
+.btn-danger-outline { color: var(--danger); border-color: var(--danger); background: transparent; }
+.btn-danger-outline:hover:not(:disabled) { background: var(--danger-soft); }
+
+.btn-success { color: var(--success); border-color: var(--success); background: transparent; }
+
+.btn-ghost { background: transparent; border-color: transparent; }
+.btn-ghost:hover:not(:disabled) { background: var(--btn-bg-hover); }
+
+.btn-sm { height: 27px; padding: 0 9px; font-size: 12px; border-radius: var(--radius-sm); }
+
+.btn-label { pointer-events: none; }
+
+/* Icon-only / icon+label buttons used in toolbars */
+.icon-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  color: var(--text); background: var(--btn-bg); border: 1px solid var(--btn-border);
+  border-radius: var(--radius-md); height: 30px; min-width: 32px; padding: 0 10px;
+  cursor: pointer; font-size: 12.5px; font-weight: 500; line-height: 1;
+  transition: background 0.12s var(--ease), color 0.12s var(--ease);
+}
+.icon-btn:hover:not(:disabled) { background: var(--btn-bg-hover); }
+.icon-btn:active:not(:disabled) { transform: scale(0.95); }
+.icon-btn:disabled { opacity: 0.4; cursor: default; }
+.icon-btn.active { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-soft-border); }
+
+/* Segmented control: adjoining icon-btns sharing one outline */
+.seg { display: flex; background: var(--btn-bg); border: 1px solid var(--btn-border); border-radius: var(--radius-md); overflow: hidden; }
+.seg .icon-btn { border: none; border-radius: 0; background: transparent; }
+.seg .icon-btn + .icon-btn { border-left: 1px solid var(--btn-border); }
+.seg .icon-btn.active { background: var(--accent-soft); }
+
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.icon-btn:focus-visible, .btn:focus-visible { outline-offset: 1px; }
+
+/* -------------------------------------------------------------------------
+   Inputs
+   ------------------------------------------------------------------------- */
+.input {
+  background: var(--input-bg); color: var(--text); border: 1px solid var(--btn-border);
+  border-radius: var(--radius-md); padding: 7px 12px; font-size: 13px; font-family: inherit;
+  transition: border-color 0.12s var(--ease);
+}
+.input:focus { outline: none; border-color: var(--accent); }
+.input::placeholder { color: var(--text-faint); }
+
+/* -------------------------------------------------------------------------
+   Spinner
+   ------------------------------------------------------------------------- */
+.spinner {
+  width: 14px; height: 14px; border-radius: 50%; flex: none;
+  border: 2px solid var(--btn-border); border-top-color: var(--accent);
+  animation: spin 0.7s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* -------------------------------------------------------------------------
+   Empty / placeholder states
+   ------------------------------------------------------------------------- */
+.empty-state {
+  display: flex; flex-direction: column; align-items: center; text-align: center;
+  gap: var(--space-2); padding: var(--space-6) var(--space-4);
+  color: var(--text-dim); margin: 0 auto; max-width: 360px;
+}
+.empty-state .empty-icon {
+  width: 56px; height: 56px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  background: var(--btn-bg); color: var(--text-faint); margin-bottom: var(--space-2);
+}
+.empty-state h3 { margin: 0; font-size: 14.5px; font-weight: 600; color: var(--text); }
+.empty-state p { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--text-dim); }
+.empty-state .spinner { width: 20px; height: 20px; border-width: 2.5px; margin-bottom: var(--space-1); }
+
+/* -------------------------------------------------------------------------
+   Toast — for terminal/result messages that matter and shouldn't ride on
+   a thin header status line where they're easy to miss.
+   ------------------------------------------------------------------------- */
+.toast {
+  position: fixed; left: 50%; bottom: 28px; transform: translate(-50%, 12px);
+  background: var(--bg-elevated); color: var(--text); border: 1px solid var(--chrome-border);
+  border-radius: var(--radius-md); padding: 12px 18px; font-size: 13px; line-height: 1.5;
+  box-shadow: var(--shadow-panel); max-width: 460px; text-align: center;
+  opacity: 0; pointer-events: none; transition: opacity 0.18s var(--ease), transform 0.18s var(--ease);
+  z-index: 50;
+}
+.toast.visible { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+
+/* -------------------------------------------------------------------------
+   Badges
+   ------------------------------------------------------------------------- */
+.badge {
+  display: inline-flex; align-items: center; font-size: 9.5px; font-weight: 700;
+  letter-spacing: 0.3px; padding: 3px 6px; border-radius: 5px; text-transform: uppercase;
+}
+.badge-danger { background: var(--danger); color: #fff; }

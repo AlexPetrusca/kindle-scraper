@@ -11,6 +11,17 @@ export interface LibraryBook {
   epubPath: string; // relative to the library dir
   sourcePath: string;
   importedAt: string;
+  // Populated asynchronously (see metadataLookup.ts) once a confident match
+  // is found against an external metadata source — the raw title/authors
+  // above are often a mangled filename, especially for non-Kindle-store
+  // books. Renderer should prefer these when present and fall back to the
+  // raw fields otherwise.
+  cleanTitle?: string;
+  cleanAuthors?: string[];
+  publishedYear?: string;
+  // ISO timestamp of the last lookup attempt (successful or not) — gates
+  // re-attempts so a permanent no-match isn't retried on every app launch.
+  metadataCheckedAt?: string;
 }
 
 export interface BookHighlight {
@@ -94,19 +105,28 @@ export function addImportedClippingKeys(id: string, keys: string[]): void {
   fs.writeFileSync(importedClippingsPath(id), JSON.stringify([...existing], null, 2));
 }
 
-export function getReadingPosition(id: string): string | null {
+export interface ReadingProgress {
+  cfi: string;
+  percentage?: number;
+}
+
+export function getReadingPosition(id: string): ReadingProgress | null {
   ensureDirs();
   if (!fs.existsSync(progressPath(id))) return null;
   try {
-    return JSON.parse(fs.readFileSync(progressPath(id), "utf-8")).cfi ?? null;
+    const data = JSON.parse(fs.readFileSync(progressPath(id), "utf-8"));
+    return data.cfi ? { cfi: data.cfi, percentage: data.percentage } : null;
   } catch {
     return null;
   }
 }
 
-export function saveReadingPosition(id: string, cfi: string): void {
+export function saveReadingPosition(id: string, cfi: string, percentage?: number): void {
   ensureDirs();
-  fs.writeFileSync(progressPath(id), JSON.stringify({ cfi, updatedAt: new Date().toISOString() }, null, 2));
+  fs.writeFileSync(
+    progressPath(id),
+    JSON.stringify({ cfi, percentage, updatedAt: new Date().toISOString() }, null, 2)
+  );
 }
 
 function readIndex(): LibraryIndex {
@@ -154,6 +174,24 @@ export function upsertLibraryBook(book: LibraryBook): void {
   if (existing >= 0) index.books[existing] = book;
   else index.books.push(book);
   writeIndex(index);
+}
+
+export function deleteLibraryBook(id: string): void {
+  const index = readIndex();
+  const book = index.books.find((b) => b.id === id);
+  if (!book) return;
+  index.books = index.books.filter((b) => b.id !== id);
+  writeIndex(index);
+
+  for (const p of [
+    absolutePath(book.epubPath),
+    absolutePath(book.coverPath),
+    annotationsPath(id),
+    importedClippingsPath(id),
+    progressPath(id),
+  ]) {
+    fs.rmSync(p, { force: true });
+  }
 }
 
 export function reserveImportPaths(id: string) {

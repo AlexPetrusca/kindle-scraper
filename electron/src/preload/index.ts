@@ -32,12 +32,14 @@ contextBridge.exposeInMainWorld("kindle", {
   },
   importBook: (book: unknown) => ipcRenderer.invoke("library:import", book),
   listLibrary: () => ipcRenderer.invoke("library:list"),
+  deleteBook: (id: string) => ipcRenderer.invoke("library:delete", id),
   getLibraryCover: (id: string) => ipcRenderer.invoke("library:cover", id),
   getLibraryEpub: (id: string) => ipcRenderer.invoke("library:epub", id),
   getHighlights: (id: string) => ipcRenderer.invoke("highlights:list", id),
   saveHighlights: (id: string, highlights: unknown[]) => ipcRenderer.invoke("highlights:save", id, highlights),
   getReadingPosition: (id: string) => ipcRenderer.invoke("progress:get", id),
-  saveReadingPosition: (id: string, cfi: string) => ipcRenderer.invoke("progress:save", id, cfi),
+  saveReadingPosition: (id: string, cfi: string, percentage?: number) =>
+    ipcRenderer.invoke("progress:save", id, cfi, percentage),
   prepareClippingsImport: () => ipcRenderer.invoke("clippings:prepare"),
   commitClippingsForBook: (
     id: string,

@@ -5,26 +5,40 @@ import { startPythonServer, stopPythonServer } from "./pythonServer";
 import { registerIpcHandlers, invalidateScanCache } from "./ipc";
 import { watchForVolumeChanges } from "./kindleDetect";
 
+// NOTE: deliberately not calling app.setName() here. It looked like a safe
+// cosmetic fix for the dev-mode Dock/menu-bar label ("Electron" instead of
+// "Kindle Scraper"), but macOS's default userData path is derived from
+// app.name — calling setName() before app.getPath("userData") is resolved
+// silently redirects the whole library (index.json, epubs, covers,
+// highlights) to a brand-new "~/Library/Application Support/Kindle Scraper"
+// folder, orphaning the real one at ".../kindle-scraper-app". Packaged
+// builds already get the right name for free from electron-builder.yml's
+// productName, so this isn't worth the risk — verified live, it broke the
+// app's view of the real library during testing.
+
 let mainWindow: BrowserWindow | null = null;
 let stopWatching: (() => void) | null = null;
-let tscWatcher: ChildProcess | null = null;
+let devWatcher: ChildProcess | null = null;
 
 function stopDevProcesses(): void {
   if (stopWatching) stopWatching();
   stopPythonServer();
-  tscWatcher?.kill();
+  devWatcher?.kill();
 }
 
-// Dev-only: spawn `tsc --watch` ourselves so `npm start` is the only command
-// needed to keep .ts changes compiled — no second terminal to babysit.
+// Dev-only: spawn nodemon ourselves so `npm start` is the only command needed
+// to keep changes built — no second terminal to babysit. It watches src/ for
+// both .ts and .html changes and re-runs the full build (tsc + copy html/
+// vendor assets) on either, unlike a bare `tsc --watch` which only recompiles
+// .ts and silently leaves .html edits stale.
 // Deliberately does NOT auto-reload/relaunch the app on file changes: that
 // was tried and reverted (see git history) because it could race an
 // in-flight Kindle scan and duplicate results. Reload manually (Cmd+R) or
 // restart the app to pick up changes.
-function startTypescriptWatcher(): void {
+function startDevWatcher(): void {
   const projectRoot = path.join(__dirname, "..", "..");
-  const tscBin = path.join(projectRoot, "node_modules", ".bin", "tsc");
-  tscWatcher = spawn(tscBin, ["-p", "tsconfig.json", "--watch", "--preserveWatchOutput"], {
+  const nodemonBin = path.join(projectRoot, "node_modules", ".bin", "nodemon");
+  devWatcher = spawn(nodemonBin, ["--watch", "src", "--ext", "ts,html", "--exec", "npm run build"], {
     cwd: projectRoot,
     stdio: "inherit",
   });
@@ -54,7 +68,7 @@ app.whenReady().then(async () => {
   }
 
   createWindow();
-  if (!app.isPackaged) startTypescriptWatcher();
+  if (!app.isPackaged) startDevWatcher();
 
   stopWatching = watchForVolumeChanges(() => {
     invalidateScanCache();

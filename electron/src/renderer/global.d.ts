@@ -25,6 +25,17 @@ interface LibraryBook {
   epubPath: string;
   sourcePath: string;
   importedAt: string;
+  // Populated asynchronously once a confident external metadata match is
+  // found — prefer these over the raw fields above when present.
+  cleanTitle?: string;
+  cleanAuthors?: string[];
+  publishedYear?: string;
+  metadataCheckedAt?: string;
+}
+
+interface ReadingProgress {
+  cfi: string;
+  percentage?: number;
 }
 
 interface ImportResult {
@@ -88,12 +99,13 @@ interface KindleApi {
   onVolumesChanged: (callback: () => void) => void;
   importBook: (book: ScannedBook) => Promise<ImportResult>;
   listLibrary: () => Promise<LibraryBook[]>;
+  deleteBook: (id: string) => Promise<{ success: boolean }>;
   getLibraryCover: (id: string) => Promise<Uint8Array | null>;
   getLibraryEpub: (id: string) => Promise<Uint8Array | null>;
   getHighlights: (id: string) => Promise<BookHighlight[]>;
   saveHighlights: (id: string, highlights: BookHighlight[]) => Promise<{ success: boolean }>;
-  getReadingPosition: (id: string) => Promise<string | null>;
-  saveReadingPosition: (id: string, cfi: string) => Promise<{ success: boolean }>;
+  getReadingPosition: (id: string) => Promise<ReadingProgress | null>;
+  saveReadingPosition: (id: string, cfi: string, percentage?: number) => Promise<{ success: boolean }>;
   prepareClippingsImport: () => Promise<ClippingsPrepareResult>;
   commitClippingsForBook: (
     id: string,
@@ -146,6 +158,11 @@ interface EpubRendition {
   spread: (spread: "none" | "auto") => void;
   annotations: EpubAnnotations;
   hooks: { content: { register: (fn: (contents: EpubContents) => void) => void } };
+  // No-arg call re-measures the (percentage-sized) viewer container and
+  // re-flows the current page into it — needed after anything resizes
+  // #viewer-wrap without the window itself resizing, e.g. toggling the
+  // highlights sidebar.
+  resize: () => void;
 }
 
 // Used by clippingsResolve.ts to walk section content directly, without a
@@ -165,3 +182,9 @@ declare function ePub(data: ArrayBuffer): {
   spine: { each: (cb: (section: EpubSection) => void) => void };
   load: (path: string) => Promise<unknown>;
 };
+
+declare namespace ePub {
+  // -1/0/1 by reading-order position — used to sort highlights by where they
+  // appear in the book rather than by creation order.
+  const CFI: new () => { compare: (cfiOne: string, cfiTwo: string) => number };
+}

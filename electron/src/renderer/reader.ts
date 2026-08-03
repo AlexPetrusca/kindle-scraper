@@ -1,4 +1,7 @@
 (() => {
+  const toolbarEl = document.getElementById("toolbar")!;
+  const progressEl = document.getElementById("progress")!;
+  const pageEl = document.getElementById("page")!;
   const titleEl = document.getElementById("title")!;
   const statusEl = document.getElementById("status")!;
   const prevButton = document.getElementById("prev") as HTMLButtonElement;
@@ -20,7 +23,21 @@
   const highlightsToggleButton = document.getElementById("highlights-toggle")!;
   const highlightsSidebarEl = document.getElementById("highlights-sidebar")!;
   const highlightsListEl = document.getElementById("highlights-list")!;
+  const highlightsCountEl = document.getElementById("highlights-count")!;
   const sidebarCloseButton = document.getElementById("sidebar-close")!;
+  const exportHighlightsButton = document.getElementById("export-highlights") as HTMLButtonElement;
+
+  // Small hand-rolled icon set (inline SVG, no icon-font/library dependency)
+  // for the pieces of UI that swap their icon based on state.
+  const ICONS = {
+    sun: `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>`,
+    moon: `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/></svg>`,
+    layoutSingle: `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="3" width="10" height="18" rx="1.5"/></svg>`,
+    layoutDouble: `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="9" height="16" rx="1.2"/><rect x="13" y="4" width="9" height="16" rx="1.2"/></svg>`,
+    pencil: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:12px;height:12px"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`,
+    close: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:13px;height:13px"><path d="M6 6l12 12M18 6L6 18"/></svg>`,
+    bookmarkLg: `<svg class="icon icon-xl" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/></svg>`,
+  };
 
   const FONT_STEPS = [80, 90, 100, 110, 120, 130, 150, 170];
   const FONT_STORAGE_KEY = "kindle-scraper-font-size";
@@ -72,9 +89,76 @@
 
   const UNDERLINE_COLOR = "#5b8def";
 
-  function positionPanel(panel: HTMLElement, clientX: number, clientY: number): void {
-    panel.style.left = `${clientX}px`;
-    panel.style.top = `${clientY}px`;
+  const PANEL_EDGE_MARGIN = 8;
+
+  interface AnchorRect {
+    left: number;
+    right: number;
+    top: number;
+    bottom: number;
+  }
+
+  // Horizontal center of whichever page the anchor is on — the left or right
+  // column in 2-page (spread) layout, or the single page in 1-page layout —
+  // rather than the anchor's own (often off-center) horizontal position.
+  // Centering on the anchor directly reads as "misplaced" for a short
+  // highlight or one near a column edge, and doesn't match how popovers in
+  // other apps generally behave (anchored to the content region, not the
+  // exact click point).
+  function pageCenterXFor(anchor: AnchorRect): number {
+    const page = pageEl.getBoundingClientRect();
+    if (!isSpreadActive) {
+      return (page.left + page.right) / 2;
+    }
+    const mid = (page.left + page.right) / 2;
+    const anchorCenter = (anchor.left + anchor.right) / 2;
+    return anchorCenter < mid ? (page.left + mid) / 2 : (mid + page.right) / 2;
+  }
+
+  // Positions a floating panel next to an anchor (a highlight mark's rect, or
+  // a click point treated as a zero-height rect). Prefers sitting above the
+  // anchor — reads naturally as "attached to what you just clicked" — but
+  // flips below when there isn't room above (a highlight near the top of the
+  // page) so it doesn't get clamped into overlapping the anchor itself or,
+  // worse, jump somewhere else on the page entirely. Horizontal position is
+  // still clamped to the window edges either way.
+  function positionPanel(panel: HTMLElement, anchor: AnchorRect): void {
+    const centerX = pageCenterXFor(anchor);
+    panel.classList.remove("below");
+    panel.style.left = `${centerX}px`;
+    panel.style.top = `${anchor.top}px`;
+
+    // The panel's real size (the note popover's height especially, which
+    // depends on note length) isn't known until it's actually rendered,
+    // which only happens once the caller adds "visible" right after this
+    // call, so wait a frame for that to land before measuring/deciding.
+    requestAnimationFrame(() => {
+      const minTop = toolbarEl.getBoundingClientRect().bottom + PANEL_EDGE_MARGIN;
+      const maxBottom = progressEl.getBoundingClientRect().top - PANEL_EDGE_MARGIN;
+      const panelHeight = panel.getBoundingClientRect().height;
+
+      const roomAbove = anchor.top - minTop;
+      const roomBelow = maxBottom - anchor.bottom;
+      const showBelow = panelHeight > roomAbove && roomBelow > roomAbove;
+
+      panel.classList.toggle("below", showBelow);
+      const baseTop = showBelow ? anchor.bottom : anchor.top;
+      panel.style.top = `${baseTop}px`;
+
+      // Safety net for extreme cases (e.g. a tiny window) where the panel
+      // still doesn't fully fit even on its preferred side.
+      const rect = panel.getBoundingClientRect();
+      let dx = 0;
+      let dy = 0;
+      if (rect.left < PANEL_EDGE_MARGIN) dx = PANEL_EDGE_MARGIN - rect.left;
+      else if (rect.right > window.innerWidth - PANEL_EDGE_MARGIN) dx = window.innerWidth - PANEL_EDGE_MARGIN - rect.right;
+      if (rect.top < minTop) dy = minTop - rect.top;
+      else if (rect.bottom > maxBottom) dy = maxBottom - rect.bottom;
+      if (dx || dy) {
+        panel.style.left = `${centerX + dx}px`;
+        panel.style.top = `${baseTop + dy}px`;
+      }
+    });
   }
 
   function hidePanels(): void {
@@ -82,9 +166,36 @@
     notePopoverEl.classList.remove("visible");
   }
 
+  // Standard popover convention: clicking anywhere outside it dismisses it.
+  // (Clicks inside the book content are covered separately by
+  // rendition.on("mousedown", ...) below, since that content lives in an
+  // iframe outside this document's reach.)
+  document.addEventListener("mousedown", (event) => {
+    const target = event.target as Node;
+    if (notePopoverEl.contains(target) || contextMenuEl.contains(target)) return;
+    hidePanels();
+  });
+
+  // Set once the rendition exists (inside main()) — the sidebar toggle is
+  // wired up before that, since it doesn't otherwise depend on the book
+  // being loaded.
+  let activeRendition: EpubRendition | null = null;
+  // Tracks epub.js's *actual* rendered spread (divisor > 1 means two visible
+  // columns), which can differ from the "two-page" layout preference: with
+  // spread:"auto", epub.js drops to a single column on its own once the
+  // viewer gets too narrow (e.g. the highlights sidebar eating width), but
+  // body still carries the "two-page" class since that reflects the user's
+  // chosen preference, not what's actually on screen right now.
+  let isSpreadActive = false;
+
   function setSidebarOpen(open: boolean): void {
     highlightsSidebarEl.classList.toggle("open", open);
     highlightsToggleButton.classList.toggle("active", open);
+    // #viewer-wrap's width changes with the sidebar (flexbox), but epub.js
+    // only re-measures on its own on a window resize — without this the
+    // already-rendered page keeps its old (wider) size and overlaps the
+    // sidebar instead of reflowing into the narrower space.
+    requestAnimationFrame(() => activeRendition?.resize());
   }
   highlightsToggleButton.addEventListener("click", () => setSidebarOpen(!highlightsSidebarEl.classList.contains("open")));
   sidebarCloseButton.addEventListener("click", () => setSidebarOpen(false));
@@ -96,7 +207,7 @@
       return;
     }
 
-    statusEl.textContent = "Loading...";
+    statusEl.innerHTML = `<div class="spinner"></div>Loading...`;
     const bytes = await window.kindle.getLibraryEpub(id);
     if (!bytes) {
       statusEl.textContent = "Could not find this book in your library.";
@@ -112,6 +223,10 @@
       height: "100%",
       spread: layout === "double" ? "auto" : "none",
     });
+    activeRendition = rendition;
+    rendition.on("layout", (props: { divisor?: number }) => {
+      isSpreadActive = (props?.divisor ?? 1) > 1;
+    });
 
     // Migrate highlights saved before color/underline support existed.
     const rawHighlights = (await window.kindle.getHighlights(id)) as Partial<BookHighlight>[];
@@ -125,16 +240,24 @@
       window.kindle.saveHighlights(id!, highlights);
     }
 
+    // Compares two CFIs by reading-order position (spine index, then position
+    // within that section) — not a general string sort, so highlights end up
+    // ordered the way they'd be encountered while reading the book.
+    const cfiComparator = new ePub.CFI();
+
     function renderHighlightsList(): void {
       highlightsListEl.innerHTML = "";
+      highlightsCountEl.textContent = highlights.length > 0 ? ` (${highlights.length})` : "";
+      exportHighlightsButton.toggleAttribute("disabled", highlights.length === 0);
       if (highlights.length === 0) {
-        highlightsListEl.innerHTML = "<p class='highlights-empty'>No highlights yet. Select some text and choose Highlight.</p>";
+        highlightsListEl.innerHTML = `<div class="empty-state"><div class="empty-icon">${ICONS.bookmarkLg}</div><h3>No highlights yet</h3><p>Select some text in the book, then choose a color or underline to save it here.</p></div>`;
         return;
       }
-      // Newest first, so the highlight you just made is easy to find.
-      for (const h of [...highlights].reverse()) {
+      const sorted = [...highlights].sort((a, b) => cfiComparator.compare(a.cfiRange, b.cfiRange));
+      for (const h of sorted) {
         const item = document.createElement("div");
         item.className = "highlight-item";
+        item.dataset.highlightId = h.id;
         item.style.borderLeftColor = h.color;
         item.addEventListener("click", () => rendition.display(h.cfiRange));
 
@@ -150,7 +273,7 @@
         if (h.note) {
           const badge = document.createElement("span");
           badge.className = "highlight-note-badge";
-          badge.textContent = "✎";
+          badge.innerHTML = ICONS.pencil;
           badge.title = "Has a note";
           item.appendChild(badge);
 
@@ -162,8 +285,9 @@
 
         const deleteBtn = document.createElement("button");
         deleteBtn.className = "highlight-delete";
-        deleteBtn.textContent = "×";
+        deleteBtn.innerHTML = ICONS.close;
         deleteBtn.title = "Delete highlight";
+        deleteBtn.setAttribute("aria-label", "Delete highlight");
         deleteBtn.addEventListener("click", (event) => {
           event.stopPropagation();
           deleteHighlight(h.id);
@@ -174,6 +298,25 @@
       }
     }
 
+    exportHighlightsButton.addEventListener("click", () => {
+      if (highlights.length === 0) return;
+      const sorted = [...highlights].sort((a, b) => cfiComparator.compare(a.cfiRange, b.cfiRange));
+      const title = titleEl.textContent || id;
+      const lines = [`# ${title}`, ""];
+      for (const h of sorted) {
+        lines.push(`> ${h.text}`);
+        if (h.note) lines.push("", `**Note:** ${h.note}`);
+        lines.push("", "---", "");
+      }
+      const blob = new Blob([lines.join("\n")], { type: "text/markdown" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${title.replace(/[\\/:*?"<>|]/g, "").trim() || "highlights"}.md`;
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
     function deleteHighlight(highlightId: string): void {
       const h = highlights.find((x) => x.id === highlightId);
       if (!h) return;
@@ -182,6 +325,17 @@
       persistHighlights();
       renderHighlightsList();
       hidePanels();
+    }
+
+    // Scrolls the matching sidebar entry into view when its highlight is
+    // clicked in the reader — only meaningful while the sidebar is open.
+    function scrollToHighlightInSidebar(highlightId: string): void {
+      if (!highlightsSidebarEl.classList.contains("open")) return;
+      const item = highlightsListEl.querySelector<HTMLElement>(`[data-highlight-id="${highlightId}"]`);
+      if (!item) return;
+      item.scrollIntoView({ block: "center", behavior: "smooth" });
+      item.classList.add("flash");
+      setTimeout(() => item.classList.remove("flash"), 900);
     }
 
     // epub.js re-attaches every added annotation automatically whenever a
@@ -196,13 +350,34 @@
         // though, is the mark's own SVG element, which lives in the parent
         // document (marks-pane draws marks as an overlay outside the
         // iframe), so its rect is already in window coordinates.
-        const rect = (event.target as Element).getBoundingClientRect();
+        //
+        // Anchor to the highlight's *last visible* line rather than whichever
+        // line was actually clicked: marks-pane draws one <rect> per line
+        // under a shared <g class="epub-highlight/underline">, and in 2-page
+        // (spread) layout a highlight can straddle both visible pages —
+        // anchoring to an arbitrary clicked line could open the popover
+        // relative to either page. The last line is a single consistent
+        // anchor no matter where in the highlight you click. "Visible" is
+        // the key part: a highlight that continues onto the *next* page-turn
+        // still has rects for that overflow (epub.js's column pagination
+        // renders it just past the clipped edge, not literally removed from
+        // the DOM), so the unfiltered last rect can be off-screen entirely.
+        const group = (event.target as Element).closest(".epub-highlight, .epub-underline");
+        const allLines = group ? Array.from(group.querySelectorAll("rect")) : [];
+        const visibleLines = allLines.filter((el) => {
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.left >= 0 && r.right <= window.innerWidth && r.top >= 0 && r.bottom <= window.innerHeight;
+        });
+        const lines = visibleLines.length > 0 ? visibleLines : allLines;
+        const anchorEl = lines[lines.length - 1] ?? (event.target as Element);
+        const rect = anchorEl.getBoundingClientRect();
         activeHighlightId = h.id;
         noteTextarea.value = h.note;
-        positionPanel(notePopoverEl, rect.left + rect.width / 2, rect.top);
+        positionPanel(notePopoverEl, rect);
         contextMenuEl.classList.remove("visible");
         notePopoverEl.classList.add("visible");
         noteTextarea.focus();
+        scrollToHighlightInSidebar(h.id);
       };
 
       // Highlights/underlines with a note get a solid outline (rendered
@@ -271,8 +446,10 @@
         event.preventDefault();
         const iframeEl = (contents.window as Window & { frameElement: HTMLElement | null }).frameElement;
         const iframeRect = iframeEl ? iframeEl.getBoundingClientRect() : { left: 0, top: 0 };
+        const x = iframeRect.left + event.clientX;
+        const y = iframeRect.top + event.clientY;
         notePopoverEl.classList.remove("visible");
-        positionPanel(contextMenuEl, iframeRect.left + event.clientX, iframeRect.top + event.clientY);
+        positionPanel(contextMenuEl, { left: x, right: x, top: y, bottom: y });
         contextMenuEl.classList.add("visible");
       });
     });
@@ -308,7 +485,8 @@
       rendition.themes.default(READING_THEMES[theme]);
       document.body.classList.toggle("theme-dark", theme === "dark");
       document.body.classList.toggle("theme-light", theme === "light");
-      themeToggleButton.textContent = theme === "dark" ? "Dark" : "Light";
+      themeToggleButton.innerHTML = theme === "dark" ? ICONS.moon : ICONS.sun;
+      themeToggleButton.title = theme === "dark" ? "Switch to light theme" : "Switch to dark theme";
     };
     let lastCfi: string | undefined;
     const applyLayout = () => {
@@ -319,7 +497,8 @@
       // into the now-wider box — the page looks cut off / misaligned.
       document.body.classList.toggle("two-page", layout === "double");
       rendition.spread(layout === "double" ? "auto" : "none");
-      layoutToggleButton.textContent = layout === "double" ? "2 Page" : "1 Page";
+      layoutToggleButton.innerHTML = layout === "double" ? ICONS.layoutDouble : ICONS.layoutSingle;
+      layoutToggleButton.title = layout === "double" ? "Switch to single page" : "Switch to two-page spread";
       if (lastCfi) rendition.display(lastCfi);
     };
     applyTheme();
@@ -327,11 +506,16 @@
 
     let fontIndex = FONT_STEPS.indexOf(Number(localStorage.getItem(FONT_STORAGE_KEY)) || 100);
     if (fontIndex === -1) fontIndex = FONT_STEPS.indexOf(100);
-    const applyFontSize = () => rendition.themes.fontSize(`${FONT_STEPS[fontIndex]}%`);
+    const applyFontSize = () => {
+      rendition.themes.fontSize(`${FONT_STEPS[fontIndex]}%`);
+      const pct = FONT_STEPS[fontIndex];
+      fontSmallerButton.title = `Smaller text (currently ${pct}%)`;
+      fontLargerButton.title = `Larger text (currently ${pct}%)`;
+    };
     applyFontSize();
 
     const savedPosition = await window.kindle.getReadingPosition(id);
-    await rendition.display(savedPosition ?? undefined);
+    await rendition.display(savedPosition?.cfi ?? undefined);
     statusEl.textContent = "";
 
     book.loaded.metadata.then((meta) => {
@@ -342,11 +526,11 @@
     // in the background. Until it's ready the bar just stays hidden.
     rendition.on("relocated", (location: { start?: { percentage?: number; cfi?: string } }) => {
       hidePanels();
+      const pct = location?.start?.percentage;
       if (location?.start?.cfi) {
         lastCfi = location.start.cfi;
-        window.kindle.saveReadingPosition(id!, lastCfi);
+        window.kindle.saveReadingPosition(id!, lastCfi, pct);
       }
-      const pct = location?.start?.percentage;
       if (typeof pct !== "number" || pct <= 0) return;
       progressFillEl.style.width = `${pct * 100}%`;
       progressLabelEl.textContent = `${Math.round(pct * 100)}%`;
@@ -378,6 +562,7 @@
     nextButton.addEventListener("click", () => rendition.next());
 
     const handleKey = (key: string) => {
+      if (key === "Escape") hidePanels();
       if (key === "ArrowLeft") rendition.prev();
       if (key === "ArrowRight") rendition.next();
     };

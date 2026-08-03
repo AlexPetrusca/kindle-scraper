@@ -11,6 +11,12 @@ from urllib.parse import urlparse, parse_qs
 
 COVER_CONTENT_TYPES = {"jpeg": "image/jpeg", "png": "image/png", "gif": "image/gif"}
 
+# .azw3, .mobi and .prc are all the same Mobipocket/PalmDB container the
+# `mobi` package (KindleUnpack) already parses generically — .azw3 just adds
+# a KF8 section on top. No format-specific code needed, just recognizing the
+# extensions.
+MOBI_FAMILY_EXTENSIONS = (".azw3", ".mobi", ".prc")
+
 # kfxlib and KindleUnpack (the `mobi` package) were both ported from
 # single-threaded Calibre plugins and rely on shared/global state, so actual
 # parsing/conversion is serialized through this lock. Everything else (cache
@@ -78,48 +84,32 @@ def _azw3_metadata(path: str) -> dict:
     }
 
 
-def _read_epub_cover(epub_path: str):
-    """Return (format, raw_bytes) for an EPUB's cover image, or None."""
-    import re
-    import zipfile
-
-    with zipfile.ZipFile(epub_path) as z:
-        container = z.read("META-INF/container.xml").decode("utf-8")
-        opf_path = re.search(r'full-path="([^"]+)"', container).group(1)
-        opf = z.read(opf_path).decode("utf-8")
-        opf_dir = os.path.dirname(opf_path)
-
-        href = None
-        m = re.search(r'<item[^>]+properties="[^"]*cover-image[^"]*"[^>]+href="([^"]+)"', opf)
-        if m:
-            href = m.group(1)
-        else:
-            m = re.search(r'<meta[^>]+name="cover"[^>]+content="([^"]+)"', opf)
-            if m:
-                m2 = re.search(r'<item[^>]+id="%s"[^>]+href="([^"]+)"' % re.escape(m.group(1)), opf)
-                if m2:
-                    href = m2.group(1)
-        if not href:
-            return None
-
-        image_path = os.path.normpath(os.path.join(opf_dir, href)).replace("\\", "/")
-        ext = os.path.splitext(href)[1].lower().lstrip(".")
-        return {"jpg": "jpeg"}.get(ext, ext), z.read(image_path)
-
-
 def get_azw3_cover_bytes(input_path: str):
-    """Return (format, raw_bytes) for an AZW3 file's cover, or None. Runs a full
-    KindleUnpack extraction since (unlike kfx) cover bytes aren't reachable from
-    the cheap header-only metadata parse used during scanning."""
-    import shutil
-    import mobi
+    """Return (format, raw_bytes) for an AZW3 file's cover, or None.
+
+    The header's CoverOffset points straight at the cover's own PalmDB record
+    (see KindleUnpack's processImage: the record index is firstresource +
+    CoverOffset, and its raw bytes are already the whole image file, no
+    further decoding needed). Reading just that one record is ~1ms — a full
+    KindleUnpack extraction to get the same bytes is ~300-500ms, and was
+    happening once per book just to render a cover thumbnail while browsing,
+    and again during import, which is what made importing (and browsing)
+    noticeably slower after AZW3 support was added.
+    """
+    from mobi.mobi_sectioner import Sectionizer
+    from mobi.mobi_header import MobiHeader
+    from mobi.mobi_cover import get_image_type
 
     with _conversion_lock:
-        tempdir, epub_path = mobi.extract(input_path)
-    try:
-        return _read_epub_cover(epub_path)
-    finally:
-        shutil.rmtree(tempdir, ignore_errors=True)
+        sect = Sectionizer(input_path)
+        mh = MobiHeader(sect, 0)
+        cover_offset = int(mh.getMetaData().get("CoverOffset", ["-1"])[0])
+        if cover_offset < 0:
+            return None
+        data = sect.loadSection(mh.firstresource + cover_offset)
+
+    imgtype = get_image_type(None, data)
+    return (imgtype, data) if imgtype else None
 
 
 def iter_kindle_books(root: str):
@@ -140,8 +130,8 @@ def iter_kindle_books(root: str):
         for filename in filenames:
             lower = filename.lower()
             is_kfx = lower.endswith(".kfx")
-            is_azw3 = lower.endswith(".azw3")
-            if not (is_kfx or is_azw3):
+            is_mobi_family = lower.endswith(MOBI_FAMILY_EXTENSIONS)
+            if not (is_kfx or is_mobi_family):
                 continue
             path = os.path.join(dirpath, filename)
             try:
@@ -171,7 +161,7 @@ def get_cover_bytes(input_path: str):
     if input_path in _cover_cache:
         return _cover_cache[input_path]
 
-    if input_path.lower().endswith(".azw3"):
+    if input_path.lower().endswith(MOBI_FAMILY_EXTENSIONS):
         cover = get_azw3_cover_bytes(input_path)
     else:
         from kindle_scraper.kfxlib import YJ_Book
@@ -263,7 +253,7 @@ class KindleHandler(BaseHTTPRequestHandler):
                 return
 
             try:
-                if input_path.lower().endswith(".azw3"):
+                if input_path.lower().endswith(MOBI_FAMILY_EXTENSIONS):
                     convert_azw3_to_epub(input_path, output_path)
                 else:
                     convert_kfx_to_epub(input_path, output_path)
@@ -324,7 +314,7 @@ def main():
             server.shutdown()
 
     elif args.command == "convert":
-        convert = convert_azw3_to_epub if args.input.lower().endswith(".azw3") else convert_kfx_to_epub
+        convert = convert_azw3_to_epub if args.input.lower().endswith(MOBI_FAMILY_EXTENSIONS) else convert_kfx_to_epub
         success = convert(args.input, args.output)
         if success:
             print(f"✓ Converted {args.input} -> {args.output}")

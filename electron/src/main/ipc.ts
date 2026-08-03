@@ -2,17 +2,20 @@ import { ipcMain } from "electron";
 import * as fs from "fs";
 import { detectKindleVolume } from "./kindleDetect";
 import { pythonRequest, pythonRequestBuffer, pythonRequestStream } from "./pythonServer";
-import { parseClippingsFile } from "./clippingsParser";
+import { parseClippingsFile, ClippingEntry } from "./clippingsParser";
 import { matchClippingsToBooks, mergeNotesIntoHighlights, ResolvedHighlight } from "./clippingsMatch";
+import { lookupBookMetadata } from "./metadataLookup";
 import {
   absolutePath,
   addImportedClippingKeys,
   bookId,
+  deleteLibraryBook,
   getBookHighlights,
   getImportedClippingKeys,
   getLibraryBook,
   getReadingPosition,
   BookHighlight,
+  LibraryBook,
   listLibraryBooks,
   reserveImportPaths,
   saveBookHighlights,
@@ -48,6 +51,59 @@ export function invalidateScanCache(): void {
 // "Added on" strings carry second-level precision), so no hashing needed.
 function clippingSourceKey(bookIdValue: string, locationStart: number, addedOn: string): string {
   return `${bookIdValue}::${locationStart}::${addedOn}`;
+}
+
+// Extending or re-saving a highlight/note on the Kindle device doesn't edit
+// the original My Clippings.txt entry — it appends a new one at the same
+// Location. Left alone, that shows up as duplicate overlapping highlights
+// (the extended version drawn on top of the original), or for notes (which
+// get merged onto their nearest highlight) as the draft and the revision
+// concatenated together. Keep only the latest revision per (type, Location).
+function dedupeByLocation(entries: ClippingEntry[]): ClippingEntry[] {
+  const latest = new Map<string, ClippingEntry>();
+  for (const e of entries) {
+    const key = `${e.type}::${e.locationStart}`;
+    const existing = latest.get(key);
+    if (!existing || new Date(e.addedOn).getTime() > new Date(existing.addedOn).getTime()) {
+      latest.set(key, e);
+    }
+  }
+  return [...latest.values()];
+}
+
+// Fire-and-forget: looks up richer metadata for a book and persists it once
+// it resolves, without making the caller (import, or the library list)
+// wait on a network round trip. `metadataInFlight` guards against kicking
+// off a second lookup for a book that's already mid-lookup (e.g. two
+// `library:list` calls arriving close together).
+const metadataInFlight = new Set<string>();
+
+function enrichBookMetadataInBackground(book: LibraryBook): void {
+  if (metadataInFlight.has(book.id)) return;
+  metadataInFlight.add(book.id);
+  lookupBookMetadata(book.title, book.authors)
+    .then((meta) => {
+      upsertLibraryBook({
+        ...book,
+        metadataCheckedAt: new Date().toISOString(),
+        ...(meta ? { cleanTitle: meta.title, cleanAuthors: meta.authors, publishedYear: meta.publishedYear } : {}),
+      });
+    })
+    .catch(() => {
+      // Best-effort — still record the attempt so a permanent no-match
+      // (or a one-off network error) doesn't get retried every launch.
+      upsertLibraryBook({ ...book, metadataCheckedAt: new Date().toISOString() });
+    })
+    .finally(() => metadataInFlight.delete(book.id));
+}
+
+// Gradually backfills metadata for books imported before this feature
+// existed (or where a previous attempt never completed). Capped per call so
+// a large library doesn't fire a burst of requests at once — it catches up
+// over a few `library:list` calls (tab switches / app launches) instead.
+function backfillLibraryMetadata(books: LibraryBook[]): void {
+  const candidates = books.filter((b) => !b.metadataCheckedAt && !metadataInFlight.has(b.id)).slice(0, 3);
+  for (const book of candidates) enrichBookMetadataInBackground(book);
 }
 
 export function registerIpcHandlers(): void {
@@ -100,7 +156,11 @@ export function registerIpcHandlers(): void {
     return pythonRequestBuffer(`/cover?path=${encodeURIComponent(kfxPath)}`);
   });
 
-  ipcMain.handle("library:list", () => listLibraryBooks());
+  ipcMain.handle("library:list", () => {
+    const books = listLibraryBooks();
+    backfillLibraryMetadata(books);
+    return books;
+  });
 
   ipcMain.handle("library:import", async (_event, book: ScannedBook) => {
     const id = bookId(book.asin, book.title ?? "", book.path);
@@ -117,7 +177,7 @@ export function registerIpcHandlers(): void {
     const coverBytes = await pythonRequestBuffer(`/cover?path=${encodeURIComponent(book.path)}`);
     if (coverBytes) fs.writeFileSync(paths.coverAbsPath, coverBytes);
 
-    const libraryBook = {
+    const libraryBook: LibraryBook = {
       id,
       asin: book.asin,
       title: book.title ?? "(untitled)",
@@ -128,7 +188,16 @@ export function registerIpcHandlers(): void {
       importedAt: new Date().toISOString(),
     };
     upsertLibraryBook(libraryBook);
+    // Don't make the user wait on a network round trip to see "Imported" —
+    // richer metadata (clean title/author, year, description) fills in a
+    // moment later and is picked up next time the library list is fetched.
+    enrichBookMetadataInBackground(libraryBook);
     return { success: true, book: libraryBook };
+  });
+
+  ipcMain.handle("library:delete", (_event, id: string) => {
+    deleteLibraryBook(id);
+    return { success: true };
   });
 
   ipcMain.handle("library:cover", (_event, id: string) => {
@@ -154,8 +223,8 @@ export function registerIpcHandlers(): void {
 
   ipcMain.handle("progress:get", (_event, id: string) => getReadingPosition(id));
 
-  ipcMain.handle("progress:save", (_event, id: string, cfi: string) => {
-    saveReadingPosition(id, cfi);
+  ipcMain.handle("progress:save", (_event, id: string, cfi: string, percentage?: number) => {
+    saveReadingPosition(id, cfi, percentage);
     return { success: true };
   });
 
@@ -169,7 +238,8 @@ export function registerIpcHandlers(): void {
     const { matches, unmatchedTitleCount, unmatchedEntryCount } = matchClippingsToBooks(entries, listLibraryBooks());
 
     const books = matches
-      .map(({ book, entries: bookEntries }) => {
+      .map(({ book, entries: rawBookEntries }) => {
+        const bookEntries = dedupeByLocation(rawBookEntries);
         const importedKeys = getImportedClippingKeys(book.id);
         const isNew = (e: (typeof bookEntries)[number]) =>
           !importedKeys.has(clippingSourceKey(book.id, e.locationStart, e.addedOn));

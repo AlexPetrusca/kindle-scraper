@@ -44,7 +44,13 @@ const resolveClippingCfis = (() => {
         if (/\s/.test(ch)) ch = " ";
         if (ch === " " && (text.length === 0 || text.endsWith(" "))) continue;
         text += ch;
-        index.push({ node: textNode, offset: i });
+        // NFKC can expand one source character into several (e.g. "…" -> "...",
+        // ligatures like "ﬁ" -> "fi") — push one index entry per character
+        // *appended*, not per source character, or text/index drift out of
+        // sync for everything after the first such expansion in a section,
+        // silently shifting every later match's Range by the accumulated
+        // difference.
+        for (let k = 0; k < ch.length; k++) index.push({ node: textNode, offset: i });
       }
     }
     if (text.endsWith(" ")) {
