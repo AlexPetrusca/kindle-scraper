@@ -101,19 +101,28 @@
   #note-popover .note-actions { display: flex; align-items: center; gap: 6px; justify-content: space-between; }
   #note-popover .note-actions .spacer { flex: 1; }
 
-  /* Highlights sidebar */
-  #highlights-sidebar {
+  /* Highlights + Search sidebars — same shell, only one open at a time (see setOpenSidebar in reader.ts) */
+  #highlights-sidebar, #search-sidebar {
     flex: none; width: 300px; display: none; flex-direction: column;
     background: var(--chrome-bg); border-left: 1px solid var(--chrome-border);
   }
-  #highlights-sidebar.open { display: flex; }
+  #highlights-sidebar.open, #search-sidebar.open { display: flex; }
   #sidebar-header {
     flex: none; display: flex; align-items: center; justify-content: space-between;
     padding: 11px 14px; border-bottom: 1px solid var(--chrome-border); font-weight: 600; font-size: 13px;
   }
-  #highlights-count { color: var(--text-dim); font-weight: 500; font-variant-numeric: tabular-nums; }
+  #highlights-count, #search-result-count { color: var(--text-dim); font-weight: 500; font-variant-numeric: tabular-nums; }
   .sidebar-header-actions { display: flex; align-items: center; gap: 4px; }
-  #highlights-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 8px; }
+  #highlights-list, #search-results-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 8px; }
+  #search-input-row { flex: none; padding: 10px 14px; border-bottom: 1px solid var(--chrome-border); }
+  #search-query { width: 100%; }
+  .search-result-item {
+    padding: 9px 13px; border-radius: var(--radius-sm); cursor: pointer; margin-bottom: 4px;
+    font-size: 12.5px; line-height: 1.45; transition: background 0.12s var(--ease);
+  }
+  .search-result-item:hover { background: var(--btn-bg); }
+  .search-result-item mark { background: var(--accent-soft); color: var(--accent); border-radius: 2px; }
+  #search-results-list .empty-state { padding: var(--space-5) var(--space-3); }
   .highlight-item {
     position: relative; padding: 9px 30px 9px 13px; border-radius: var(--radius-sm); cursor: pointer; margin-bottom: 4px;
     border-left: 3px solid #ffd54a; transition: background 0.12s var(--ease);
@@ -155,6 +164,10 @@
     </div>
     <button id="theme-toggle" class="icon-btn" title="Toggle theme" aria-label="Toggle theme"></button>
     <button id="layout-toggle" class="icon-btn" title="Toggle page layout" aria-label="Toggle page layout"></button>
+    <button id="search-toggle" class="icon-btn" title="Search in book">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>
+      Search
+    </button>
     <button id="highlights-toggle" class="icon-btn" title="Highlights">
       <svg class="icon" viewBox="0 0 24 24"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/></svg>
       Highlights
@@ -176,6 +189,9 @@
     <div id="sidebar-header">
       <span>Highlights<span id="highlights-count"></span></span>
       <div class="sidebar-header-actions">
+        <button id="reload-highlights" class="icon-btn" title="Reload highlights &amp; notes from Kindle clippings" aria-label="Reload highlights and notes from Kindle clippings">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v5h5"/><path d="M4.6 9a8 8 0 1 1 1.5 8.5"/></svg>
+        </button>
         <button id="export-highlights" class="icon-btn" title="Export highlights" aria-label="Export highlights">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M5 21h14"/></svg>
         </button>
@@ -185,6 +201,18 @@
       </div>
     </div>
     <div id="highlights-list"></div>
+  </aside>
+  <aside id="search-sidebar">
+    <div id="sidebar-header">
+      <span>Search<span id="search-result-count"></span></span>
+      <button id="search-sidebar-close" class="icon-btn" aria-label="Close search">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div id="search-input-row">
+      <input id="search-query" class="input" type="search" placeholder="Search in book...">
+    </div>
+    <div id="search-results-list"></div>
   </aside>
 </div>
 <div id="progress">
@@ -216,9 +244,12 @@
     </button>
   </div>
 </div>
+<div id="toast" class="toast"></div>
 <script src="vendor/jszip.min.js"></script>
 <script src="vendor/epub.min.js"></script>
 <script src="util.js"></script>
+<script src="clippingsResolve.js"></script>
+<script src="clippingsImport.js"></script>
 <script src="reader.js"></script>
 </body>
 </html>

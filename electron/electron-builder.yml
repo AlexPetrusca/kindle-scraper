@@ -11,3 +11,4 @@ extraResources:
 mac:
   category: public.app-category.utilities
   target: dmg
+  icon: assets/icon.icns

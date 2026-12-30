@@ -134,9 +134,14 @@ export interface MergedHighlight {
   note: string;
 }
 
+export interface UnplacedNote {
+  sourceKey: string;
+  text: string;
+}
+
 export interface MergeResult {
   highlights: MergedHighlight[];
-  unplacedNoteCount: number;
+  unplacedNotes: UnplacedNote[];
 }
 
 // Kindle's clippings file has no explicit link between a note and the
@@ -144,10 +149,10 @@ export interface MergeResult {
 // same Location in the same book.
 export function mergeNotesIntoHighlights(
   resolved: ResolvedHighlight[],
-  notes: Pick<ClippingEntry, "locationStart" | "text">[]
+  notes: { sourceKey: string; locationStart: number; text: string }[]
 ): MergeResult {
   const noteText = new Map<string, string>(); // sourceKey -> merged note text
-  let unplacedNoteCount = 0;
+  const unplacedNotes: UnplacedNote[] = [];
 
   for (const note of notes) {
     let best: ResolvedHighlight | null = null;
@@ -160,7 +165,7 @@ export function mergeNotesIntoHighlights(
       }
     }
     if (!best) {
-      unplacedNoteCount++;
+      unplacedNotes.push({ sourceKey: note.sourceKey, text: note.text });
       continue;
     }
     const existing = noteText.get(best.sourceKey);
@@ -174,5 +179,5 @@ export function mergeNotesIntoHighlights(
     note: noteText.get(h.sourceKey) ?? "",
   }));
 
-  return { highlights, unplacedNoteCount };
+  return { highlights, unplacedNotes };
 }

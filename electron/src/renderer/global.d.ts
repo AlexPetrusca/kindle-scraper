@@ -88,6 +88,24 @@ interface ResolvedClippingHighlight {
   locationStart: number;
 }
 
+interface UnresolvedClippingHighlight {
+  sourceKey: string;
+  text: string;
+}
+
+interface ImportFailure {
+  sourceKey: string;
+  kind: "highlight" | "note";
+  text: string;
+  reason: string;
+}
+
+interface ImportReport {
+  addedHighlights: number;
+  failures: ImportFailure[];
+  lastImportedAt: string;
+}
+
 interface KindleApi {
   detectVolume: () => Promise<{ volume: KindleVolume | null; error?: string }>;
   scanBooksStreaming: (
@@ -100,17 +118,18 @@ interface KindleApi {
   importBook: (book: ScannedBook) => Promise<ImportResult>;
   listLibrary: () => Promise<LibraryBook[]>;
   deleteBook: (id: string) => Promise<{ success: boolean }>;
+  getImportReport: (id: string) => Promise<ImportReport | null>;
   getLibraryCover: (id: string) => Promise<Uint8Array | null>;
   getLibraryEpub: (id: string) => Promise<Uint8Array | null>;
   getHighlights: (id: string) => Promise<BookHighlight[]>;
   saveHighlights: (id: string, highlights: BookHighlight[]) => Promise<{ success: boolean }>;
   getReadingPosition: (id: string) => Promise<ReadingProgress | null>;
   saveReadingPosition: (id: string, cfi: string, percentage?: number) => Promise<{ success: boolean }>;
-  prepareClippingsImport: () => Promise<ClippingsPrepareResult>;
+  prepareClippingsImport: (force?: boolean) => Promise<ClippingsPrepareResult>;
   commitClippingsForBook: (
     id: string,
     resolvedHighlights: ResolvedClippingHighlight[],
-    unresolvedSourceKeys: string[],
+    unresolvedHighlights: UnresolvedClippingHighlight[],
     noteCandidates: ClippingNoteCandidate[]
   ) => Promise<{ added: number; unplacedNotes: number }>;
 }

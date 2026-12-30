@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="140" y1="120" x2="884" y2="904" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#6f93f2"/>
+      <stop offset="0.55" stop-color="#4568e0"/>
+      <stop offset="1" stop-color="#2c3fa8"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="512" y1="112" x2="512" y2="560" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="pageL" x1="258" y1="360" x2="512" y2="740" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#eee7d6"/>
+    </linearGradient>
+    <linearGradient id="pageR" x1="766" y1="360" x2="512" y2="740" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fbf8f0"/>
+      <stop offset="1" stop-color="#e3dcc8"/>
+    </linearGradient>
+    <linearGradient id="spine" x1="512" y1="355" x2="512" y2="745" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1c2b6b"/>
+      <stop offset="1" stop-color="#111d4d"/>
+    </linearGradient>
+    <filter id="soft" x="-40%" y="-40%" width="180%" height="180%">
+      <feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#0b1440" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+
+  <!-- app-icon squircle background -->
+  <rect x="112" y="112" width="800" height="800" rx="188" fill="url(#bg)"/>
+  <rect x="112" y="112" width="800" height="800" rx="188" fill="url(#sheen)"/>
+
+  <!-- bookmark ribbon, tucked behind the book -->
+  <path d="M 596 172 L 660 172 L 660 452 L 628 420 L 596 452 Z" fill="#ffcf4d" filter="url(#soft)"/>
+
+  <!-- open book -->
+  <g filter="url(#soft)">
+    <path d="M512,364 C420,379 304,404 264,433 C256,500 256,598 273,686 C323,710 420,726 512,736 Z" fill="url(#pageL)"/>
+    <path d="M512,364 C604,379 720,404 760,433 C768,500 768,598 751,686 C701,710 604,726 512,736 Z" fill="url(#pageR)"/>
+    <path d="M512,364 C500,470 500,630 512,736 C524,630 524,470 512,364 Z" fill="url(#spine)"/>
+  </g>
+
+  <!-- page detail lines -->
+  <g stroke="#b9ad8f" stroke-width="7" stroke-linecap="round" opacity="0.55">
+    <path d="M300,468 C360,450 430,438 486,431"/>
+    <path d="M294,528 C356,510 428,498 488,491"/>
+    <path d="M288,588 C352,572 424,560 490,553"/>
+  </g>
+  <g stroke="#c9bd9d" stroke-width="7" stroke-linecap="round" opacity="0.55">
+    <path d="M724,468 C664,450 594,438 538,431"/>
+    <path d="M730,528 C668,510 596,498 536,491"/>
+    <path d="M736,588 C672,572 600,560 534,553"/>
+  </g>
+</svg>

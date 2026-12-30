@@ -5,20 +5,49 @@
   const libraryListEl = document.getElementById("library-list")!;
   const searchEl = document.getElementById("search") as HTMLInputElement;
   const rescanButton = document.getElementById("rescan")!;
-  const importClippingsButton = document.getElementById("import-clippings")!;
   const tabKindle = document.getElementById("tab-kindle")!;
   const tabLibrary = document.getElementById("tab-library")!;
   const kindleView = document.getElementById("kindle-view")!;
   const libraryView = document.getElementById("library-view")!;
   const toastEl = document.getElementById("toast")!;
-  const importProgressEl = document.getElementById("import-progress")!;
-  const importProgressFillEl = document.getElementById("import-progress-fill")!;
+  const importReportModalEl = document.getElementById("import-report-modal")!;
+  const importReportTitleEl = document.getElementById("import-report-title")!;
+  const importReportSummaryEl = document.getElementById("import-report-summary")!;
+  const importReportListEl = document.getElementById("import-report-list")!;
+  const importReportPaginationEl = document.getElementById("import-report-pagination")!;
+  const importReportPrevButton = document.getElementById("import-report-prev") as HTMLButtonElement;
+  const importReportNextButton = document.getElementById("import-report-next") as HTMLButtonElement;
+  const importReportPageLabelEl = document.getElementById("import-report-page-label")!;
+  const importReportCloseButton = document.getElementById("import-report-close")!;
 
   let importedIds = new Set<string>();
   let activeTab: "kindle" | "library" = "kindle";
   let kindleBooks: ScannedBook[] = [];
   let libraryBooks: LibraryBook[] = [];
   let hasClippingsFile = false;
+
+  // Restores which tab + scroll position the user was at when they last left
+  // this page (e.g. clicking into the reader is a full navigation to
+  // reader.html, so returning via its "Library" link reloads this page from
+  // scratch — without this, that always lands back on the Kindle tab at the
+  // top). Position is saved continuously via the scroll listener below;
+  // restoring only happens once, right after startup, against whichever tab
+  // turns out to be active.
+  const TAB_STORAGE_KEY = "kindle-scraper-active-tab";
+  const scrollStorageKey = (tab: "kindle" | "library") => `kindle-scraper-scroll-${tab}`;
+  let pendingScrollRestore: number | null = null;
+
+  function restoreScrollIfPending(): void {
+    if (pendingScrollRestore === null) return;
+    const target = pendingScrollRestore;
+    pendingScrollRestore = null;
+    // A frame so the just-rendered content's layout (and thus scroll height) is settled.
+    requestAnimationFrame(() => window.scrollTo(0, target));
+  }
+
+  window.addEventListener("scroll", () => {
+    localStorage.setItem(scrollStorageKey(activeTab), String(window.scrollY));
+  });
 
   // Small hand-rolled icon set (inline SVG, no icon-font/library dependency
   // to keep with the no-bundler/no-extra-deps setup) shared by empty states
@@ -34,6 +63,9 @@
     lock: `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>`,
     retry: `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v5h5"/><path d="M4.6 9a8 8 0 1 1 1.5 8.5"/></svg>`,
     trash: `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/></svg>`,
+    info: `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/></svg>`,
+    chevronLeft: `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>`,
+    chevronRight: `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>`,
   };
 
   // 1x1 transparent GIF — given to every cover <img> immediately so the
@@ -51,15 +83,84 @@
     toastTimer = setTimeout(() => toastEl.classList.remove("visible"), durationMs);
   }
 
-  function setImportProgress(fraction: number | null): void {
-    if (fraction === null) {
-      importProgressEl.style.display = "none";
-      importProgressFillEl.style.width = "0";
+  const REPORT_PAGE_SIZE = 8;
+  let reportFailures: ImportFailure[] = [];
+  let reportPage = 0;
+
+  function renderImportReportPage(): void {
+    const totalPages = Math.max(1, Math.ceil(reportFailures.length / REPORT_PAGE_SIZE));
+    reportPage = Math.min(reportPage, totalPages - 1);
+    const start = reportPage * REPORT_PAGE_SIZE;
+    const pageItems = reportFailures.slice(start, start + REPORT_PAGE_SIZE);
+
+    importReportListEl.innerHTML = pageItems
+      .map((f) => {
+        const text = escapeHtml(f.text);
+        return `<div class="report-item">
+          <span class="kind-badge">${f.kind}</span>
+          <span class="item-text" title="${text}">${text}</span>
+          <span class="item-reason">${escapeHtml(f.reason)}</span>
+        </div>`;
+      })
+      .join("");
+
+    importReportPaginationEl.classList.toggle("visible", reportFailures.length > REPORT_PAGE_SIZE);
+    importReportPageLabelEl.textContent = `Page ${reportPage + 1} of ${totalPages}`;
+    importReportPrevButton.innerHTML = ICONS.chevronLeft;
+    importReportNextButton.innerHTML = ICONS.chevronRight;
+    importReportPrevButton.disabled = reportPage === 0;
+    importReportNextButton.disabled = reportPage >= totalPages - 1;
+  }
+
+  function closeImportReportModal(): void {
+    importReportModalEl.classList.remove("visible");
+  }
+
+  async function openImportReportModal(book: LibraryBook): Promise<void> {
+    importReportTitleEl.textContent = book.cleanTitle ?? book.title;
+    importReportSummaryEl.textContent = "Loading...";
+    importReportListEl.innerHTML = "";
+    importReportPaginationEl.classList.remove("visible");
+    importReportModalEl.classList.add("visible");
+
+    let report: ImportReport | null;
+    try {
+      report = await window.kindle.getImportReport(book.id);
+    } catch {
+      importReportSummaryEl.textContent = "Couldn't load the import report — try restarting the app.";
       return;
     }
-    importProgressEl.style.display = "";
-    importProgressFillEl.style.width = `${Math.round(fraction * 100)}%`;
+    if (!report) {
+      importReportSummaryEl.textContent = "No clippings have been imported for this book yet.";
+      return;
+    }
+
+    const failedCount = report.failures.length;
+    importReportSummaryEl.textContent =
+      failedCount === 0
+        ? `${report.addedHighlights} highlight(s) imported from Kindle clippings. None skipped.`
+        : `${report.addedHighlights} highlight(s) imported from Kindle clippings. ${failedCount} skipped or couldn't be placed.`;
+
+    reportFailures = report.failures;
+    reportPage = 0;
+    renderImportReportPage();
   }
+
+  importReportCloseButton.addEventListener("click", closeImportReportModal);
+  importReportModalEl.addEventListener("click", (event) => {
+    if (event.target === importReportModalEl) closeImportReportModal();
+  });
+  importReportPrevButton.addEventListener("click", () => {
+    reportPage--;
+    renderImportReportPage();
+  });
+  importReportNextButton.addEventListener("click", () => {
+    reportPage++;
+    renderImportReportPage();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && importReportModalEl.classList.contains("visible")) closeImportReportModal();
+  });
 
   // Local, network-free best-effort cleanup of the raw on-device filename
   // (common for anything sourced outside the Kindle store, e.g.
@@ -111,22 +212,15 @@
     statusSpinnerEl.style.display = busy ? "" : "none";
   }
 
-  // Only shown on the Library tab (that's where imported books live, so
-  // that's where "apply Kindle highlights to them" belongs), and only when
-  // a connected Kindle actually has a My Clippings.txt to import from.
-  function updateImportClippingsVisibility(): void {
-    importClippingsButton.style.display = activeTab === "library" && hasClippingsFile ? "" : "none";
-  }
-
   function showTab(tab: "kindle" | "library"): void {
     activeTab = tab;
+    localStorage.setItem(TAB_STORAGE_KEY, tab);
     const isKindle = tab === "kindle";
     kindleView.style.display = isKindle ? "" : "none";
     libraryView.style.display = isKindle ? "none" : "";
     tabKindle.classList.toggle("active", isKindle);
     tabLibrary.classList.toggle("active", !isKindle);
     rescanButton.style.display = isKindle ? "" : "none";
-    updateImportClippingsVisibility();
     if (isKindle) applySearch();
     else renderLibrary();
   }
@@ -209,6 +303,7 @@
     const id = book.asin ?? book.path;
     const card = document.createElement("div");
     card.className = "book-card";
+    card.dataset.path = book.path;
 
     const coverWrap = document.createElement("div");
     coverWrap.className = "cover-wrap";
@@ -246,6 +341,7 @@
       if (result.success) {
         importedIds.add(id);
         setImportButtonState(importButton, "imported");
+        if (result.book) autoImportClippingsForBook(result.book.id);
       } else {
         setImportButtonState(importButton, "failed", result.error);
       }
@@ -255,6 +351,14 @@
     return card;
   }
 
+  // Reconciles by book.path instead of clearing+rebuilding: during a scan
+  // this runs once per book found (every ~100ms), and wiping the whole list
+  // each time destroyed and recreated the card under the cursor, which
+  // restarted its hover transition mid-animation — the "nudge" kept
+  // retriggering for as long as the mouse sat over a card while the scan
+  // was still streaming in results. Reusing existing card elements for
+  // books already rendered keeps their hover/transition state intact;
+  // only genuinely new or removed books touch the DOM.
   function renderKindleList(books: ScannedBook[]): void {
     if (books.length === 0) {
       if (kindleBooks.length > 0) {
@@ -268,14 +372,27 @@
       // showing (detecting / scanning / not-found) — see scanAndRender.
       return;
     }
-    kindleListEl.innerHTML = "";
-    for (const book of [...books].sort(byTitle)) kindleListEl.appendChild(buildKindleBookCard(book));
+
+    const existingByPath = new Map<string, ChildNode>();
+    for (const child of Array.from(kindleListEl.children)) {
+      const path = (child as HTMLElement).dataset?.path;
+      if (path) existingByPath.set(path, child);
+      else child.remove(); // stale non-card content, e.g. a prior empty-state
+    }
+
+    let cursor: ChildNode | null = kindleListEl.firstChild;
+    for (const book of [...books].sort(byTitle)) {
+      let card = existingByPath.get(book.path);
+      if (card) existingByPath.delete(book.path);
+      else card = buildKindleBookCard(book);
+
+      if (card !== cursor) kindleListEl.insertBefore(card, cursor);
+      else cursor = cursor.nextSibling;
+    }
+    for (const stale of existingByPath.values()) stale.remove();
   }
 
-  // Called as each book streams in during a scan. Re-renders the whole (filtered,
-  // sorted) list rather than just appending — covers are cache-keyed by path so
-  // this doesn't refetch anything already loaded, and scan itself (~100ms/book of
-  // real parsing) dwarfs the cost of rebuilding a ~100-book list.
+  // Called as each book streams in during a scan.
   function appendKindleCardIfMatches(): void {
     applySearch();
   }
@@ -306,7 +423,6 @@
     const { volume, error } = await window.kindle.detectVolume();
     if (error) {
       hasClippingsFile = false;
-      updateImportClippingsVisibility();
       setStatus(`Auto-detect unavailable: ${error}`);
       setBusy(false);
       kindleListEl.innerHTML = emptyStateHTML({ icon: ICONS.alert, title: "Can't auto-detect a Kindle", message: error });
@@ -314,7 +430,6 @@
     }
     if (!volume) {
       hasClippingsFile = false;
-      updateImportClippingsVisibility();
       setStatus("No Kindle found. Connect one over USB and click Rescan.");
       setBusy(false);
       kindleListEl.innerHTML = emptyStateHTML({
@@ -326,7 +441,6 @@
     }
 
     hasClippingsFile = volume.hasClippingsFile;
-    updateImportClippingsVisibility();
     setStatus(`Found Kindle at ${volume.volumePath}. Scanning books...`);
     kindleListEl.innerHTML = emptyStateHTML({ spinner: true, title: "Scanning documents…" });
     let count = 0;
@@ -349,6 +463,7 @@
             message: "This Kindle's documents folder doesn't have any KFX or AZW3 books.",
           });
         }
+        if (activeTab === "kindle") restoreScrollIfPending();
       },
       onError: (message) => {
         if (myGeneration !== scanGeneration) return;
@@ -403,6 +518,16 @@
       });
       coverWrap.appendChild(deleteButton);
 
+      const infoButton = document.createElement("button");
+      infoButton.className = "icon-btn info-btn";
+      infoButton.title = "Import report";
+      infoButton.innerHTML = ICONS.info;
+      infoButton.addEventListener("click", (event) => {
+        event.stopPropagation();
+        openImportReportModal(book);
+      });
+      coverWrap.appendChild(infoButton);
+
       const img = document.createElement("img");
       img.className = "cover";
       img.alt = book.title;
@@ -455,90 +580,38 @@
     libraryBooks = await window.kindle.listLibrary();
     importedIds = new Set(libraryBooks.map((b) => b.asin ?? b.id));
     applySearch();
+    if (activeTab === "library") restoreScrollIfPending();
   }
 
-  async function runClippingsImport(): Promise<void> {
-    importClippingsButton.setAttribute("disabled", "true");
-    setBusy(true);
-    setStatus("Reading My Clippings.txt...");
-
-    const prep = await window.kindle.prepareClippingsImport();
-    if (prep.error) {
-      setStatus(prep.error);
-      showToast(prep.error);
-      setBusy(false);
-      importClippingsButton.removeAttribute("disabled");
-      return;
+  // Fire-and-forget: runs right after a book import succeeds so its Kindle
+  // highlights/notes show up without a separate manual step. Silently a
+  // no-op if there's no clippings file or no match for this book — a
+  // failure here shouldn't block/dirty the import itself, and per-book
+  // failures are already visible via the info-report popup.
+  async function autoImportClippingsForBook(bookId: string): Promise<void> {
+    if (!hasClippingsFile) return;
+    try {
+      const result = await importClippingsForBook(bookId, false);
+      if (result.added > 0) showToast(`Imported ${result.added} highlight(s) from Kindle clippings.`);
+    } catch {
+      // best-effort
     }
-    if (prep.books.length === 0) {
-      setStatus("No new highlights to import — everything's already up to date.");
-      showToast("No new highlights to import — everything's already up to date.");
-      setBusy(false);
-      importClippingsButton.removeAttribute("disabled");
-      return;
-    }
-
-    let addedTotal = 0;
-    let booksWithAdditions = 0;
-    let unresolvedTotal = 0;
-    let unplacedNotesTotal = 0;
-
-    setImportProgress(0);
-    for (let i = 0; i < prep.books.length; i++) {
-      const book = prep.books[i];
-      setStatus(`Importing highlights... book ${i + 1}/${prep.books.length} (${book.title})`);
-      setImportProgress(i / prep.books.length);
-
-      const epubBytes = await window.kindle.getLibraryEpub(book.bookId);
-      if (!epubBytes) {
-        unresolvedTotal += book.highlightCandidates.length;
-        continue;
-      }
-
-      const cfiBySourceKey = await resolveClippingCfis(epubBytes, book.highlightCandidates);
-      const resolvedHighlights: ResolvedClippingHighlight[] = [];
-      const unresolvedSourceKeys: string[] = [];
-      for (const candidate of book.highlightCandidates) {
-        const cfiRange = cfiBySourceKey.get(candidate.sourceKey);
-        if (cfiRange) {
-          resolvedHighlights.push({ sourceKey: candidate.sourceKey, cfiRange, text: candidate.searchText, locationStart: candidate.locationStart });
-        } else {
-          unresolvedSourceKeys.push(candidate.sourceKey);
-        }
-      }
-
-      const result = await window.kindle.commitClippingsForBook(
-        book.bookId,
-        resolvedHighlights,
-        unresolvedSourceKeys,
-        book.noteCandidates
-      );
-      if (result.added > 0) booksWithAdditions++;
-      addedTotal += result.added;
-      unresolvedTotal += unresolvedSourceKeys.length;
-      unplacedNotesTotal += result.unplacedNotes;
-    }
-
-    const summary =
-      `Imported ${addedTotal} highlight(s) across ${booksWithAdditions} book(s). ` +
-      `Skipped ${prep.unmatchedTitleCount} unmatched book(s), ${unresolvedTotal} highlight(s) and ${unplacedNotesTotal} note(s) couldn't be placed.`;
-    setStatus(summary);
-    showToast(summary, 7000);
-    setImportProgress(null);
-    setBusy(false);
-    importClippingsButton.removeAttribute("disabled");
   }
 
   searchEl.addEventListener("input", applySearch);
 
   rescanButton.addEventListener("click", () => scanAndRender(true));
-  importClippingsButton.addEventListener("click", runClippingsImport);
   tabKindle.addEventListener("click", () => showTab("kindle"));
   tabLibrary.addEventListener("click", () => showTab("library"));
   window.kindle.onVolumesChanged(() => scanAndRender());
+
+  const savedTab = (localStorage.getItem(TAB_STORAGE_KEY) as "kindle" | "library" | null) ?? "kindle";
+  const savedScroll = Number(localStorage.getItem(scrollStorageKey(savedTab)) ?? "0");
+  if (savedScroll > 0) pendingScrollRestore = savedScroll;
 
   window.kindle.listLibrary().then((books) => {
     importedIds = new Set(books.map((b) => b.asin ?? b.id));
     scanAndRender();
   });
+  if (savedTab === "library") showTab("library");
 })();

@@ -4,6 +4,15 @@
   const pageEl = document.getElementById("page")!;
   const titleEl = document.getElementById("title")!;
   const statusEl = document.getElementById("status")!;
+  const toastEl = document.getElementById("toast")!;
+
+  let toastTimer: ReturnType<typeof setTimeout> | null = null;
+  function showToast(message: string, durationMs = 5000): void {
+    toastEl.textContent = message;
+    toastEl.classList.add("visible");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove("visible"), durationMs);
+  }
   const prevButton = document.getElementById("prev") as HTMLButtonElement;
   const nextButton = document.getElementById("next") as HTMLButtonElement;
   const fontSmallerButton = document.getElementById("font-smaller")!;
@@ -26,6 +35,13 @@
   const highlightsCountEl = document.getElementById("highlights-count")!;
   const sidebarCloseButton = document.getElementById("sidebar-close")!;
   const exportHighlightsButton = document.getElementById("export-highlights") as HTMLButtonElement;
+  const reloadHighlightsButton = document.getElementById("reload-highlights") as HTMLButtonElement;
+  const searchToggleButton = document.getElementById("search-toggle")!;
+  const searchSidebarEl = document.getElementById("search-sidebar")!;
+  const searchSidebarCloseButton = document.getElementById("search-sidebar-close")!;
+  const searchQueryInput = document.getElementById("search-query") as HTMLInputElement;
+  const searchResultsListEl = document.getElementById("search-results-list")!;
+  const searchResultCountEl = document.getElementById("search-result-count")!;
 
   // Small hand-rolled icon set (inline SVG, no icon-font/library dependency)
   // for the pieces of UI that swap their icon based on state.
@@ -188,17 +204,28 @@
   // chosen preference, not what's actually on screen right now.
   let isSpreadActive = false;
 
-  function setSidebarOpen(open: boolean): void {
-    highlightsSidebarEl.classList.toggle("open", open);
-    highlightsToggleButton.classList.toggle("active", open);
+  // Highlights and Search share one right-hand slot — opening one closes
+  // the other, same "conserve space" reasoning as the header fix earlier.
+  type SidebarMode = "highlights" | "search" | null;
+  let openSidebar: SidebarMode = null;
+
+  function setOpenSidebar(mode: SidebarMode): void {
+    openSidebar = mode;
+    highlightsSidebarEl.classList.toggle("open", mode === "highlights");
+    highlightsToggleButton.classList.toggle("active", mode === "highlights");
+    searchSidebarEl.classList.toggle("open", mode === "search");
+    searchToggleButton.classList.toggle("active", mode === "search");
     // #viewer-wrap's width changes with the sidebar (flexbox), but epub.js
     // only re-measures on its own on a window resize — without this the
     // already-rendered page keeps its old (wider) size and overlaps the
     // sidebar instead of reflowing into the narrower space.
     requestAnimationFrame(() => activeRendition?.resize());
+    if (mode === "search") requestAnimationFrame(() => searchQueryInput.focus());
   }
-  highlightsToggleButton.addEventListener("click", () => setSidebarOpen(!highlightsSidebarEl.classList.contains("open")));
-  sidebarCloseButton.addEventListener("click", () => setSidebarOpen(false));
+  highlightsToggleButton.addEventListener("click", () => setOpenSidebar(openSidebar === "highlights" ? null : "highlights"));
+  sidebarCloseButton.addEventListener("click", () => setOpenSidebar(null));
+  searchToggleButton.addEventListener("click", () => setOpenSidebar(openSidebar === "search" ? null : "search"));
+  searchSidebarCloseButton.addEventListener("click", () => setOpenSidebar(null));
 
   async function main(): Promise<void> {
     const id = new URLSearchParams(window.location.search).get("id");
@@ -315,6 +342,121 @@
       a.download = `${title.replace(/[\\/:*?"<>|]/g, "").trim() || "highlights"}.md`;
       a.click();
       URL.revokeObjectURL(url);
+    });
+
+    // Forces a fresh check of this one book's highlights/notes against My
+    // Clippings.txt — bypasses the "already attempted" ledger (force: true)
+    // so it also picks up anything that failed before (e.g. a highlight that
+    // couldn't be matched until a later, better EPUB conversion). Books are
+    // now imported with this running automatically once; this is for
+    // re-checking afterward; e.g. after reading further on the Kindle.
+    reloadHighlightsButton.addEventListener("click", async () => {
+      reloadHighlightsButton.disabled = true;
+      const prevIcon = reloadHighlightsButton.innerHTML;
+      reloadHighlightsButton.innerHTML = `<div class="spinner"></div>`;
+      try {
+        const result = await importClippingsForBook(id!, true);
+        if (result.error) {
+          showToast(result.error, 7000);
+        } else {
+          const rawFresh = (await window.kindle.getHighlights(id!)) as Partial<BookHighlight>[];
+          const fresh: BookHighlight[] = rawFresh.map((h) => ({ color: "#ffd60a", style: "highlight", ...h } as BookHighlight));
+          for (const h of highlights) rendition.annotations.remove(h.cfiRange, h.style);
+          highlights = fresh;
+          for (const h of highlights) addHighlightAnnotation(h);
+          renderHighlightsList();
+
+          const skipped = result.unresolved + result.unplacedNotes;
+          const summary =
+            result.added === 0 && skipped === 0
+              ? "Already up to date — no new highlights or notes found."
+              : `Added ${result.added} new highlight(s)/note(s).` + (skipped > 0 ? ` ${skipped} couldn't be placed.` : "");
+          showToast(summary, 6000);
+        }
+      } finally {
+        reloadHighlightsButton.disabled = false;
+        reloadHighlightsButton.innerHTML = prevIcon;
+      }
+    });
+
+    // Full-book text search. Uses findAllInSection (clippingsResolve.ts) —
+    // the same cross-node-aware search built for clippings import — instead
+    // of epub.js's own Section.find(), which only matches within a single
+    // text node and misses queries split by inline markup (e.g. "the
+    // <em>quick</em> fox").
+    async function searchBook(query: string): Promise<{ cfi: string; excerpt: string }[]> {
+      const results: { cfi: string; excerpt: string }[] = [];
+      const sections: EpubSection[] = [];
+      book.spine.each((section: EpubSection) => sections.push(section));
+      for (const section of sections) {
+        await section.load(book.load.bind(book));
+        results.push(...findAllInSection(section, query));
+        section.unload();
+      }
+      return results;
+    }
+
+    function renderSearchResults(results: { cfi: string; excerpt: string }[], query: string): void {
+      searchResultCountEl.textContent = results.length > 0 ? ` (${results.length})` : "";
+      searchResultsListEl.innerHTML = "";
+      if (results.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "empty-state";
+        const heading = document.createElement("h3");
+        heading.textContent = "No matches";
+        const message = document.createElement("p");
+        message.textContent = `No results for "${query}".`;
+        empty.append(heading, message);
+        searchResultsListEl.appendChild(empty);
+        return;
+      }
+      const queryLower = query.toLowerCase();
+      for (const r of results) {
+        const item = document.createElement("div");
+        item.className = "search-result-item";
+        const excerpt = r.excerpt.trim();
+        const matchStart = excerpt.toLowerCase().indexOf(queryLower);
+        if (matchStart === -1) {
+          item.textContent = excerpt;
+        } else {
+          item.append(
+            document.createTextNode(excerpt.slice(0, matchStart)),
+            Object.assign(document.createElement("mark"), { textContent: excerpt.slice(matchStart, matchStart + query.length) }),
+            document.createTextNode(excerpt.slice(matchStart + query.length))
+          );
+        }
+        item.addEventListener("click", () => rendition.display(r.cfi));
+        searchResultsListEl.appendChild(item);
+      }
+    }
+
+    let searchGeneration = 0;
+    async function runSearch(query: string): Promise<void> {
+      const q = query.trim();
+      const myGeneration = ++searchGeneration;
+      if (!q) {
+        searchResultCountEl.textContent = "";
+        searchResultsListEl.innerHTML = "";
+        return;
+      }
+      searchResultsListEl.innerHTML = `<div class="empty-state"><div class="spinner"></div></div>`;
+      const results = await searchBook(q);
+      if (myGeneration !== searchGeneration) return; // superseded by a newer search
+      renderSearchResults(results, q);
+    }
+
+    let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+    searchQueryInput.addEventListener("input", () => {
+      if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = setTimeout(() => runSearch(searchQueryInput.value), 400);
+    });
+    searchQueryInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+        runSearch(searchQueryInput.value);
+      } else if (event.key === "Escape") {
+        setOpenSidebar(null);
+      }
     });
 
     function deleteHighlight(highlightId: string): void {

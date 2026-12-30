@@ -8,13 +8,16 @@ import { lookupBookMetadata } from "./metadataLookup";
 import {
   absolutePath,
   addImportedClippingKeys,
+  appendImportReport,
   bookId,
   deleteLibraryBook,
   getBookHighlights,
   getImportedClippingKeys,
+  getImportReport,
   getLibraryBook,
   getReadingPosition,
   BookHighlight,
+  ImportFailure,
   LibraryBook,
   listLibraryBooks,
   reserveImportPaths,
@@ -200,6 +203,8 @@ export function registerIpcHandlers(): void {
     return { success: true };
   });
 
+  ipcMain.handle("library:import-report", (_event, id: string) => getImportReport(id));
+
   ipcMain.handle("library:cover", (_event, id: string) => {
     const book = getLibraryBook(id);
     if (!book) return null;
@@ -228,7 +233,7 @@ export function registerIpcHandlers(): void {
     return { success: true };
   });
 
-  ipcMain.handle("clippings:prepare", () => {
+  ipcMain.handle("clippings:prepare", (_event, force?: boolean) => {
     const volume = detectKindleVolume();
     if (!volume?.clippingsPath) {
       return { books: [], unmatchedTitleCount: 0, unmatchedEntryCount: 0, error: "No My Clippings.txt found" };
@@ -241,8 +246,14 @@ export function registerIpcHandlers(): void {
       .map(({ book, entries: rawBookEntries }) => {
         const bookEntries = dedupeByLocation(rawBookEntries);
         const importedKeys = getImportedClippingKeys(book.id);
+        // Forcing bypasses the "already attempted" filter so previously
+        // -attempted candidates (including ones that failed before the
+        // import-report feature existed to record why) get resolved again
+        // and show up in the report. commit-book still won't duplicate a
+        // highlight that's already saved — see the existingSourceKeys check
+        // there — this only re-surfaces genuine failures.
         const isNew = (e: (typeof bookEntries)[number]) =>
-          !importedKeys.has(clippingSourceKey(book.id, e.locationStart, e.addedOn));
+          force || !importedKeys.has(clippingSourceKey(book.id, e.locationStart, e.addedOn));
 
         const highlightCandidates = bookEntries
           .filter((e) => e.type === "highlight" && e.text && isNew(e))
@@ -272,21 +283,29 @@ export function registerIpcHandlers(): void {
       _event,
       id: string,
       resolvedHighlights: ResolvedHighlight[],
-      unresolvedSourceKeys: string[],
+      unresolvedHighlights: { sourceKey: string; text: string }[],
       noteCandidates: { sourceKey: string; locationStart: number; text: string }[]
     ) => {
-      const { highlights: merged, unplacedNoteCount } = mergeNotesIntoHighlights(resolvedHighlights, noteCandidates);
+      const { highlights: merged, unplacedNotes } = mergeNotesIntoHighlights(resolvedHighlights, noteCandidates);
 
-      const newHighlights: BookHighlight[] = merged.map((m) => ({
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-        cfiRange: m.cfiRange,
-        text: m.text,
-        note: m.note,
-        createdAt: new Date().toISOString(),
-        color: "#ffd60a",
-        style: "highlight",
-        sourceKey: m.sourceKey,
-      }));
+      // A force-re-import (see clippings:prepare) resolves candidates that
+      // were already successfully imported before, so they show up here in
+      // `merged` again — guard against re-adding them as duplicates. Notes
+      // still merge normally above since that only depends on `resolved`,
+      // not on this filter.
+      const existingSourceKeys = new Set(getBookHighlights(id).map((h) => h.sourceKey).filter(Boolean));
+      const newHighlights: BookHighlight[] = merged
+        .filter((m) => !existingSourceKeys.has(m.sourceKey))
+        .map((m) => ({
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          cfiRange: m.cfiRange,
+          text: m.text,
+          note: m.note,
+          createdAt: new Date().toISOString(),
+          color: "#ffd60a",
+          style: "highlight",
+          sourceKey: m.sourceKey,
+        }));
 
       saveBookHighlights(id, [...getBookHighlights(id), ...newHighlights]);
 
@@ -296,12 +315,28 @@ export function registerIpcHandlers(): void {
       // import instead of being reported once.
       const allAttempted = [
         ...resolvedHighlights.map((h) => h.sourceKey),
-        ...unresolvedSourceKeys,
+        ...unresolvedHighlights.map((h) => h.sourceKey),
         ...noteCandidates.map((n) => n.sourceKey),
       ];
       addImportedClippingKeys(id, allAttempted);
 
-      return { added: newHighlights.length, unplacedNotes: unplacedNoteCount };
+      const failures: ImportFailure[] = [
+        ...unresolvedHighlights.map((h) => ({
+          sourceKey: h.sourceKey,
+          kind: "highlight" as const,
+          text: h.text,
+          reason: "Couldn't find this text in the converted book",
+        })),
+        ...unplacedNotes.map((n) => ({
+          sourceKey: n.sourceKey,
+          kind: "note" as const,
+          text: n.text,
+          reason: "No nearby highlight to attach this note to",
+        })),
+      ];
+      appendImportReport(id, newHighlights.length, failures);
+
+      return { added: newHighlights.length, unplacedNotes: unplacedNotes.length };
     }
   );
 }

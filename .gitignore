@@ -10,8 +10,8 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
-lib64/
+/lib/
+/lib64/
 parts/
 sdist/
 var/
@@ -19,14 +19,23 @@ wheels/
 *.egg-info/
 .installed.cfg
 *.egg
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
 
 # Virtual environments
 .venv/
+venv/
 env/
 env.bak/
 .venv.bak/
 
-# IDE
+# Local settings and worktrees
+.claude/settings.local.json
+.claude/worktrees/
 .vscode/
 .idea/
 *.swp
@@ -37,11 +46,39 @@ env.bak/
 .DS_Store
 Thumbs.db
 
-# Project specific
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+!.env.sample
+*.pem
+*.key
+*.p12
+*.pfx
 drm_keys.json
+
+# Personal library, book exports and device metadata
+/rsc/
+*.kfx
 *.kfx-zip
+*.azw
+*.azw3
+*.azw4
+*.mobi
+*.prc
+*.epub
+*.sdr/
+*.yjr
+*.yjf
+My Clippings.txt
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.db
+*.db-*
 
 # Electron app
-electron/node_modules/
-electron/dist/
-electron/release/
+node_modules/
+/electron/release/
+*.tsbuildinfo
+*.log

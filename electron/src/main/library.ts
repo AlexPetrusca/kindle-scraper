@@ -65,6 +65,16 @@ function progressPath(id: string): string {
 function importedClippingsPath(id: string): string {
   return path.join(annotationsDir(), `${id}.imported.json`);
 }
+// Cumulative record of every clippings-import failure for a book (a Kindle
+// highlight whose text couldn't be found in the converted EPUB, or a note
+// with no nearby highlight to attach to), surfaced in the library UI's
+// per-book import-report popup. Cumulative rather than last-run-only because
+// a failed item is also added to importedClippingsPath above (so it's never
+// retried) — if we only kept the latest run's failures, a failure from an
+// earlier run would silently disappear once a later run adds zero new ones.
+function importReportPath(id: string): string {
+  return path.join(annotationsDir(), `${id}.import-report.json`);
+}
 
 function ensureDirs(): void {
   fs.mkdirSync(path.join(libraryDir(), "epub"), { recursive: true });
@@ -103,6 +113,38 @@ export function addImportedClippingKeys(id: string, keys: string[]): void {
   const existing = getImportedClippingKeys(id);
   for (const key of keys) existing.add(key);
   fs.writeFileSync(importedClippingsPath(id), JSON.stringify([...existing], null, 2));
+}
+
+export interface ImportFailure {
+  sourceKey: string;
+  kind: "highlight" | "note";
+  text: string;
+  reason: string;
+}
+
+export interface ImportReport {
+  addedHighlights: number;
+  failures: ImportFailure[];
+  lastImportedAt: string;
+}
+
+export function getImportReport(id: string): ImportReport | null {
+  ensureDirs();
+  if (!fs.existsSync(importReportPath(id))) return null;
+  try {
+    return JSON.parse(fs.readFileSync(importReportPath(id), "utf-8"));
+  } catch {
+    return null;
+  }
+}
+
+export function appendImportReport(id: string, addedCount: number, newFailures: ImportFailure[]): void {
+  ensureDirs();
+  const existing = getImportReport(id) ?? { addedHighlights: 0, failures: [], lastImportedAt: "" };
+  existing.addedHighlights += addedCount;
+  existing.failures = [...existing.failures, ...newFailures];
+  existing.lastImportedAt = new Date().toISOString();
+  fs.writeFileSync(importReportPath(id), JSON.stringify(existing, null, 2));
 }
 
 export interface ReadingProgress {
@@ -188,6 +230,7 @@ export function deleteLibraryBook(id: string): void {
     absolutePath(book.coverPath),
     annotationsPath(id),
     importedClippingsPath(id),
+    importReportPath(id),
     progressPath(id),
   ]) {
     fs.rmSync(p, { force: true });

@@ -69,6 +69,11 @@ app.whenReady().then(async () => {
 
   createWindow();
   if (!app.isPackaged) startDevWatcher();
+  // Packaged builds get the icon from electron-builder.yml (assets/icon.icns)
+  // for free; in dev the Dock otherwise shows Electron's generic icon.
+  if (!app.isPackaged && process.platform === "darwin") {
+    app.dock?.setIcon(path.join(__dirname, "..", "..", "assets", "icon.png"));
+  }
 
   stopWatching = watchForVolumeChanges(() => {
     invalidateScanCache();

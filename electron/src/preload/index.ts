@@ -33,6 +33,7 @@ contextBridge.exposeInMainWorld("kindle", {
   importBook: (book: unknown) => ipcRenderer.invoke("library:import", book),
   listLibrary: () => ipcRenderer.invoke("library:list"),
   deleteBook: (id: string) => ipcRenderer.invoke("library:delete", id),
+  getImportReport: (id: string) => ipcRenderer.invoke("library:import-report", id),
   getLibraryCover: (id: string) => ipcRenderer.invoke("library:cover", id),
   getLibraryEpub: (id: string) => ipcRenderer.invoke("library:epub", id),
   getHighlights: (id: string) => ipcRenderer.invoke("highlights:list", id),
@@ -40,11 +41,11 @@ contextBridge.exposeInMainWorld("kindle", {
   getReadingPosition: (id: string) => ipcRenderer.invoke("progress:get", id),
   saveReadingPosition: (id: string, cfi: string, percentage?: number) =>
     ipcRenderer.invoke("progress:save", id, cfi, percentage),
-  prepareClippingsImport: () => ipcRenderer.invoke("clippings:prepare"),
+  prepareClippingsImport: (force?: boolean) => ipcRenderer.invoke("clippings:prepare", force),
   commitClippingsForBook: (
     id: string,
     resolvedHighlights: unknown[],
-    unresolvedSourceKeys: string[],
+    unresolvedHighlights: unknown[],
     noteCandidates: unknown[]
-  ) => ipcRenderer.invoke("clippings:commit-book", id, resolvedHighlights, unresolvedSourceKeys, noteCandidates),
+  ) => ipcRenderer.invoke("clippings:commit-book", id, resolvedHighlights, unresolvedHighlights, noteCandidates),
 });
