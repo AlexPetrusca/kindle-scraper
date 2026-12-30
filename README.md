@@ -1,6 +1,6 @@
 # Kindle Scraper
 
-A Python tool to convert Kindle KFX files to EPUB format using kfxlib.
+A desktop Kindle library manager and EPUB reader with support for book imports, highlights, and reading progress.
 
 ## Features
 
